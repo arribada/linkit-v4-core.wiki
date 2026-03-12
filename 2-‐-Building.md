@@ -56,7 +56,6 @@ linkit-v4-core/
 │   └── nrf52840/            # nRF52840 hardware implementation
 │       ├── bsp/             # Board Support Packages
 │       │   ├── linkitv4_v1.0/      # LinkIt V4 board definitions
-│       │   ├── gentracker_v1.0/   # GenTracker board definitions (legacy)
 │       │   └── rspbtracker_v1.0/  # RSPB board definitions
 │       ├── core/hardware/   # Hardware drivers (I2C, SPI, GPIO, sensors)
 │       └── CMakeLists.txt   # Main firmware build
@@ -199,10 +198,10 @@ make -j$(nproc)
 ### Additional Examples
 
 ```bash
-# GenTracker UW with pressure sensor (KIM)
+# LinkIt V4 UW with pressure sensor (KIM)
 cmake ... -DMODEL=UW -DENABLE_PRESSURE_SENSOR=1 ..
 
-# GenTracker with all sensors
+# LinkIt V4 with all sensors
 cmake ... -DMODEL=UW \
   -DENABLE_PRESSURE_SENSOR=1 \
   -DENABLE_SEA_TEMP_SENSOR=1 \
@@ -234,7 +233,7 @@ make -j$(nproc)
 ctest --output-on-failure
 
 # Run specific test
-./CLSGenTrackerTests -g PressureSensorTest
+./TrackerTests -g PressureSensorTest
 ```
 
 The test build defines all `ENABLE_*` flags to 1 so all code paths are compiled and tested regardless of the target board configuration.
