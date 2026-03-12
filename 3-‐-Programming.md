@@ -4,7 +4,7 @@ This page covers how to program the two programmable targets on the LinkIt V4 bo
 
 | Target | Connector | Probe | Methods |
 |--------|-----------|-------|---------|
-| **LinkIt Core** (nRF52840) | **J1** | TC2030 pogo-pin | J-Link (SWD) or DFU (USB/BLE) |
+| **LinkIt Core** (nRF52840) | **J1** | TC2030 pogo-pin | J-Link (SWD) or DFU (BLE) |
 | **SMD Module** (Argos/Kineis) | **J12** | TC2030 pogo-pin | J-Link (SWD) or DFU (SPI/UART) |
 
 The SMD module is only present on boards built with `ARGOS_SMD=ON` (LinkIt V4 SMD, RSPB).
@@ -58,18 +58,24 @@ nrfjprog -f nrf52 --program <app_hex_file> --sectorerase
 nrfjprog -f nrf52 --reset
 ```
 
-### 1.2 - Via DFU (No J-Link Required)
+### 1.2 - Via DFU over BLE (No J-Link Required)
 
-The firmware can be updated over USB or BLE without a J-Link probe, using **pylinkit** (CLI) or the **LinkIt GUI tool**. The bootloader must already be on the device.
+The firmware can be updated over Bluetooth using **pylinkit** (CLI) or the **LinkIt GUI tool**. The bootloader must already be on the device.
+
+#### Prerequisites
+
+The device must be powered on and advertising via BLE. Scan for available devices first:
+
+```bash
+pylinkit --scan
+```
+
+This will list all nearby LinkIt devices with their BLE addresses (e.g., `xx:xx:xx:xx:xx:xx`).
 
 #### Using pylinkit (CLI)
 
 ```bash
-# Via USB
-pylinkit --transport usb --port /dev/ttyACM0 --fw firmware.zip
-
-# Via BLE
-pylinkit --transport ble --device xx:xx:xx:xx:xx:xx --fw firmware.zip
+pylinkit --device xx:xx:xx:xx:xx:xx --fw firmware.zip
 ```
 
 The `.zip` DFU package is generated automatically by the build scripts:
@@ -85,17 +91,7 @@ The `.zip` DFU package is generated automatically by the build scripts:
 
 #### Using the LinkIt GUI Tool
 
-The graphical interface provides the same firmware update functionality with a visual progress indicator. Select the DFU package (`.zip`) and the transport (USB or BLE) from the GUI.
-
-#### Using nrfutil (Advanced)
-
-For bootloader-level DFU via USB CDC serial:
-
-```bash
-nrfutil dfu usb-serial -p /dev/ttyACM0 -pkg <dfu_zip_file>
-```
-
-> **Tip:** If the serial port is not `/dev/ttyACM0`, check with `ls /dev/ttyACM*`.
+The graphical interface provides the same firmware update functionality with a visual progress indicator. Select the DFU package (`.zip`) and the target device from the GUI.
 
 ---
 
@@ -107,15 +103,15 @@ The SMD satellite module has its own MCU and firmware. It can be updated indepen
 
 Connect a J-Link debug probe to the **J12** TC2030 pogo-pin connector (dedicated to the SMD module).
 
-**Important:** The SMD module must be powered on before flashing. The nRF52840 controls power to the satellite module, so it must be running and the satellite power rail must be enabled.
+**Important:** The SMD module must be powered on before flashing. The nRF52840 controls power to the satellite module, so the LinkIt Core must be running and the satellite power rail must be enabled.
 
 Power on the satellite module first:
 
 ```bash
-# Via pylinkit
-pylinkit --transport usb --port /dev/ttyACM0 --pwron satellite
+# Via pylinkit (BLE)
+pylinkit --device xx:xx:xx:xx:xx:xx --pwron satellite
 
-# Via DTE command
+# Via DTE command (serial terminal)
 $PWRON#001;3
 ```
 
@@ -135,12 +131,14 @@ The SMD firmware can also be updated through the LinkIt Core, which forwards the
 
 #### Using pylinkit (CLI)
 
+The device must be powered on and discoverable via BLE (see `pylinkit --scan`).
+
 ```bash
-# DFU via SPI (recommended for SMD boards)
-pylinkit --transport usb --port /dev/ttyACM0 --smdfw <smd_firmware.bin> --smdfw_mode spi
+# DFU via SPI (recommended)
+pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware.bin> --smdfw_mode spi
 
 # DFU via UART
-pylinkit --transport usb --port /dev/ttyACM0 --smdfw <smd_firmware.bin> --smdfw_mode uart
+pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware.bin> --smdfw_mode uart
 ```
 
 The SPI DFU process can take up to 3 minutes. pylinkit will wait for the device to confirm completion.
@@ -163,45 +161,42 @@ For manual control of the SMD DFU process via a serial terminal:
 
 ---
 
-## 3 - Debug Output
+## 3 - Debug Output (Log)
+
+The debug output is a **read-only log stream** (trace, warnings, errors). It is separate from the DTE command interface.
 
 ### Output Modes
 
-Debug output is routed through one of three interfaces, configured via `DEBUG_OUTPUT_MODE` (DTE key: `DBP01`):
+The log output interface is configured via `DEBUG_OUTPUT_MODE` (DTE key: `DBP01`):
 
-| Value | Mode | Description | Default For |
-|-------|------|-------------|-------------|
-| 0 | UART | UART on SWO pin (P0.11) | RSPB |
-| 1 | USB_CDC | USB CDC virtual serial port | LinkIt V4 (KIM, SMD, LoRa) |
+| Value | Mode | Interface | Default For |
+|-------|------|-----------|-------------|
+| 0 | UART | **J3** connector (UART, requires USB-to-UART adapter) | RSPB |
+| 1 | USB_CDC | USB connector (virtual serial port) | LinkIt V4 (KIM, SMD, LoRa) |
 | 2 | BLE_NUS | Bluetooth Low Energy Nordic UART Service | - |
 
-To change the debug output mode:
+### Connecting to Debug Log
 
-```
-$PARMW#00A;DBP01=0
-```
+**LinkIt V4** (KIM, SMD, LoRa) — USB CDC (default):
 
-### Connecting to Debug Output
-
-**USB CDC** (LinkIt V4 boards):
+Connect the USB cable and open a serial terminal at **115200 baud, 8N1**:
 ```bash
-# Connect with any serial terminal (115200 8N1)
 minicom -D /dev/ttyACM0 -b 115200
 # or
 screen /dev/ttyACM0 115200
 ```
 
-**UART** (RSPB): Connect a USB-to-UART adapter to the SWO pin, then use the same serial terminal commands.
+**RSPB** — UART via J3 connector:
 
-**BLE NUS**: Use the nRF Connect app (iOS/Android) or any BLE terminal that supports the Nordic UART Service.
+The RSPB has no USB interface for debug. Connect a **USB-to-UART adapter** to the **J3** header, then use the same serial terminal commands on the adapter's port (e.g., `/dev/ttyUSB0`).
 
-**pylinkit log viewer** (all transports):
+**BLE NUS** (all boards):
+
+Set `DBP01=2` first, then use the nRF Connect app (iOS/Android) or any BLE terminal supporting the Nordic UART Service.
+
+**pylinkit log viewer** (BLE):
 ```bash
-# USB
-pylinkit --transport usb --port /dev/ttyACM0 --log
-
-# BLE
-pylinkit --transport ble --device xx:xx:xx:xx:xx:xx --log
+pylinkit --device xx:xx:xx:xx:xx:xx --log
 ```
 
 ### Debug Levels
@@ -222,24 +217,51 @@ cmake ... -DDEBUG_LEVEL=4 ...
 
 ---
 
-## 4 - DTE Communication
+## 4 - DTE Communication (Commands)
 
-Default UART settings: **115200 baud, 8N1**
+The DTE (Data Terminal Equipment) protocol is used for **device configuration and control** (read/write parameters, trigger actions, firmware updates). DTE commands are sent over **BLE** using pylinkit or the LinkIt GUI tool.
 
-The device uses the DTE protocol for configuration and control. Connect via USB CDC (or BLE NUS) and send commands:
+### Using pylinkit (CLI)
+
+The device must be powered on and discoverable via BLE:
+
+```bash
+# Scan for devices
+pylinkit --scan
+
+# Read all parameters to a file
+pylinkit --device xx:xx:xx:xx:xx:xx --parmr params.cfg
+
+# Write parameters from a file
+pylinkit --device xx:xx:xx:xx:xx:xx --parmw params.cfg
+
+# Factory reset
+pylinkit --device xx:xx:xx:xx:xx:xx --factw
+
+# Software reset
+pylinkit --device xx:xx:xx:xx:xx:xx --rstbw
+```
+
+### Using the LinkIt GUI Tool
+
+The graphical interface provides the same DTE functionality: parameter read/write, device control, log viewing, and firmware updates.
+
+### DTE Protocol Reference
+
+DTE commands follow this format:
 
 ```
-# List all parameter keys
-$PARML#000;
+$COMMAND#LEN;ARGS\r
+```
 
-# Read all parameters
-$PARMR#000;
+Example commands:
 
-# Read specific parameters
-$PARMR#00A;GNP01,ARP01
-
-# Write a parameter
-$PARMW#010;GNP01=1,ARP01=2
+```
+$PARML#000;            # List all parameter keys
+$PARMR#000;            # Read all parameters
+$PARMR#00A;GNP01,ARP01 # Read specific parameters
+$PARMW#010;GNP01=1    # Write a parameter
+$PWRON#001;3           # Power on satellite module
 ```
 
 See [DTE Commands Reference](4-DTE-Commands/README.md) for the full protocol specification and command set.
@@ -289,7 +311,7 @@ The device runs when `BOOT_COUNTER % BOOT_COUNTER_MODULO == 0`, and powers down 
 ### Device Not Responding
 
 1. **Check power**: Reed switch engaged (LinkIt V4) or TPL5111 cycling (RSPB)?
-2. **Check USB**: `ls /dev/ttyACM*` — if no port appears, the device may be in deep sleep
+2. **Check BLE**: `pylinkit --scan` — if the device does not appear, it may be in deep sleep or not powered
 3. **Recover via J-Link**: `nrfjprog --recover` erases and unlocks the chip
 
 ### Flash Verification Fails
@@ -306,19 +328,19 @@ nrfjprog -f nrf52 --reset
 
 - Ensure the bootloader is on the device (flash a merged hex first via J-Link)
 - Check that the DFU package (`.zip`) matches the board variant
-- Verify the device is connected and responsive via `pylinkit --list-ports` or `pylinkit --scan`
+- Verify the device is discoverable: `pylinkit --scan`
 
 ### SMD Module Not Responding
 
-- Ensure satellite power is on: `pylinkit --pwron satellite` or `$PWRON#001;3`
-- Run SMD SPI test: `pylinkit --smdtst` or `$SMDTST#000;`
-- Check SMD firmware version: `pylinkit --smddfu version` or `$SMDDFU#001;5`
+- Ensure satellite power is on: `pylinkit --device xx:xx:xx:xx:xx:xx --pwron satellite` or `$PWRON#001;3`
+- Run SMD SPI test: `pylinkit --device xx:xx:xx:xx:xx:xx --smdtst` or `$SMDTST#000;`
+- Check SMD firmware version: `pylinkit --device xx:xx:xx:xx:xx:xx --smddfu version` or `$SMDDFU#001;5`
 
 ### No Debug Output
 
 - Verify `DEBUG_LEVEL` > 0 at compile time
-- Check `DBP01` matches your interface (1 for USB CDC, 0 for UART)
-- For RSPB: debug is on UART (SWO pin), not USB
+- Check `DBP01` matches your interface (1 = USB CDC for LinkIt V4, 0 = UART/J3 for RSPB)
+- For RSPB: debug log is on the **J3** UART connector, not USB — requires a USB-to-UART adapter
 
 ---
 
