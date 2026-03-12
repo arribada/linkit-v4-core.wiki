@@ -264,7 +264,7 @@ $PARMW#010;GNP01=1    # Write a parameter
 $PWRON#001;3           # Power on satellite module
 ```
 
-See [DTE Commands Reference](4-DTE-Commands/README.md) for the full protocol specification and command set.
+See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) for the full protocol specification and command set.
 
 ---
 
@@ -346,6 +346,7 @@ nrfjprog -f nrf52 --reset
 
 ## Next Steps
 
-- [DTE Commands Reference](4-DTE-Commands/README.md) — Full protocol and command documentation
-- [Architecture Overview](5-Architecture/README.md) — Firmware design and service model
-- Board-specific guides: [KIM](boards/LinkIt-V4-KIM.md) | [SMD](boards/LinkIt-V4-SMD.md) | [LoRa](boards/LinkIt-V4-LoRa.md) | [RSPB](boards/RSPB.md)
+- [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
+- [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) — Full protocol and command documentation
+- [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-Architecture) — Firmware design and service model
+- [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/7-%E2%80%90-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
