@@ -21,7 +21,7 @@ All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7
 | **CMake Key Flags** | `BOARD=LINKIT` | `BOARD=LINKIT ARGOS_SMD=ON` | `BOARD=LINKIT LORA_RAK3172=ON` | `BOARD=RSPB ARGOS_SMD=ON` |
 | **Hardware Repo** | [kim-only](https://github.com/arribada/linkit-v4-hw/tree/kim-only) | [smd-only](https://github.com/arribada/linkit-v4-hw/tree/smd-only) | - | - |
 
-For build and flash instructions, see [Building](2-Building.md) and [Programming](3-Programming.md).
+For build and flash instructions, see [Building](https://github.com/arribada/linkit-v4-core/wiki/2-%E2%80%90-Building) and [Programming](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Programming).
 
 ---
 
