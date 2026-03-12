@@ -68,7 +68,7 @@ Use the build scripts for each board variant:
 ./scripts/build_rspb.sh
 ```
 
-Or build manually with CMake (see [Building](2-Building.md) for all options):
+Or build manually with CMake (see [Building](https://github.com/arribada/linkit-v4-core/wiki/2-%E2%80%90-Building) for all options):
 
 ```bash
 mkdir -p ports/nrf52840/build/CORE && cd ports/nrf52840/build/CORE
@@ -115,15 +115,11 @@ nrfjprog -f nrf52 --program ports/nrf52840/build/CORE/LinkIt_CORE_board-*.hex --
 nrfjprog -f nrf52 --reset
 ```
 
-For **DFU update** via USB (no JLink needed, device must be in DFU mode -- hold DEBUG pin during reset):
-
-```bash
-nrfutil dfu usb-serial -p /dev/ttyACM0 -pkg ports/nrf52840/build/CORE/LinkIt_CORE_board_dfu-*.zip
-```
+For **DFU update** over BLE (no J-Link needed), see [Programming](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Programming).
 
 ### 6. First Connection
 
-Connect to the device via USB CDC (or BLE):
+Connect to the device via BLE using **pylinkit** or the **LinkIt GUI tool**. DTE commands follow this format:
 
 ```
 # List all parameter keys
@@ -139,7 +135,7 @@ $PARMR#00A;GNP01,ARP01
 $PARMW#010;GNP01=1,ARP01=2
 ```
 
-See [DTE Commands Reference](4-DTE-Commands/README.md) for the full command set.
+See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) for the full command set.
 
 ## Build Scripts Summary
 
@@ -204,7 +200,7 @@ Note: Flashing via JLink is not possible from inside Docker (requires USB passth
 
 ## Next Steps
 
-- [Building the Project](2-Building.md) - Full CMake configuration reference
-- [DTE Commands Reference](4-DTE-Commands/README.md) - Complete command documentation
-- [Architecture Overview](5-Architecture/README.md) - Understand the firmware design
-- Board-specific guides: [KIM](boards/LinkIt-V4-KIM.md) | [SMD](boards/LinkIt-V4-SMD.md) | [LoRa](boards/LinkIt-V4-LoRa.md) | [RSPB](boards/RSPB.md)
+- [Building the Project](https://github.com/arribada/linkit-v4-core/wiki/2-%E2%80%90-Building) - Full CMake configuration reference
+- [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
+- [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) - Complete command documentation
+- [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-Architecture) - Understand the firmware design
