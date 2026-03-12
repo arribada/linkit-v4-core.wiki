@@ -139,13 +139,15 @@ Protected by strict conditions: value > threshold + hysteresis, value >= 2000, v
 
 **Air baseline adaptation (at surface > 10s):**
 
+Uses a 10-sample ring buffer of surface readings. Adaptation requires at least 5 readings before activating. Downward adaptation is intentionally faster (20%) because an inflated air baseline (from wet electrode calibration) is more harmful than a slightly low one.
+
 | Direction | Trigger | Formula | Rate |
 |-----------|---------|---------|------|
 | Upward (biofouling) | avg > air * 1.3 | air = 0.9\*air + 0.1\*avg | 10%/update |
 | Downward (wet calib fix) | avg < air * 0.7 | air = 0.8\*air + 0.2\*avg | 20%/update |
 | Timed recalibration | elapsed > 3600s | air = avg | 100% |
 
-Calibration data is stored in noinit RAM with CRC16 (survives MCU soft reset).
+Calibration data (air, water, threshold, hysteresis, timestamp) is stored in noinit RAM with CRC16 (survives MCU soft reset). The observed peak ADC has a separate CRC16 and noinit storage — both are validated independently at boot.
 
 ### Dynamic Threshold
 
@@ -174,7 +176,11 @@ Five independent methods detect surfacing, ordered from fastest to slowest. All 
 | **L4** | Variable | filtered < water * 85% | Absolute reference |
 | **L5** | >10s | Drop > 15% from dive peak | Safety net |
 
-When any level triggers: state forced to surface, air baseline recalibrated, surface lockout activated.
+**Recent peak tracking (L1):** The recent peak decays toward the current reading at 5% per sample: `recent_peak = 0.95 * recent_peak + 0.05 * reading`. This prevents L1 from becoming stale if the signal drifts slowly while underwater.
+
+**MA3 noise tolerance (L3):** The trend counter only decrements by 1 on a MA3 increase (not full reset). This allows one noise bounce without breaking the trend detection — 3 consecutive decreases are still required for trigger.
+
+When any level triggers: state forced to surface, air baseline recalibrated (if `filtered > 2x air` AND `filtered < 80% water`), surface lockout activated.
 
 ### Detection Algorithm Flow
 
@@ -248,6 +254,11 @@ Each call to `detector_state()`:
 | L4_DROP_PERCENT | 15% | Absolute water baseline trigger |
 | L5_DROP_PERCENT | 15% | Dive peak trigger (>10s gate) |
 | PROXIMITY_GUARD_PERCENT | 95% | L-override block threshold |
+| RECENT_PEAK_DECAY | 5% | L1 recent peak decay per sample |
+| SURFACE_BUFFER_SIZE | 10 | Ring buffer for surface readings |
+| SURFACE_BUFFER_MIN_COUNT | 5 | Minimum readings before air adaptation |
+| SURFACE_OVERRIDE_AIR_MIN | 2x air | Guard: override must exceed 2x air baseline |
+| SURFACE_OVERRIDE_WATER_MAX | 80% water | Guard: override must be below 80% water baseline |
 | SURFACE_LOCKOUT_DURATION_SEC | 30 | Lockout after max dive timeout |
 | WATER_DETECT_HEURISTIC | 2500 | Initial calibration water/air threshold |
 
@@ -291,7 +302,7 @@ The RSPB tracker is a wildlife GPS/Satellite tracker designed for bird monitorin
 
 The TPL5111 is an external nano-power timer that physically controls the power supply. When the tracker powers down, the TPL5111 keeps counting and re-powers the device after its configured interval (~1h45min).
 
-`BOOT_COUNTER_MODULO` controls how many wakeups are skipped:
+`BOOT_COUNTER_MODULO` controls how many wakeups are skipped. The counter increments on each boot, and when `counter % modulo == 0`, an active cycle runs. The counter is automatically cleared to 0 after a successful modulo check. Protection: if counter exceeds `modulo + 1` (corrupted flash), it is reset. Minimum modulo value is 2.
 
 ```
  Wakeup 1     Wakeup 2     Wakeup 3     Wakeup 4
@@ -299,7 +310,8 @@ The TPL5111 is an external nano-power timer that physically controls the power s
     |            |            |            |
  increment    increment    increment    modulo=4
  counter +    counter +    counter +    --> RUN!
- power off    power off    power off    GPS + TX
+ power off    power off    power off    counter=0
+                                        GPS + TX
 
  With modulo=4 and 1h45 interval: Active cycle every ~7 hours
 ```
@@ -334,7 +346,7 @@ The TPL5111 is an external nano-power timer that physically controls the power s
 
 **Mode 3 — Critical Battery** (battery < LB_CRITICAL_THRESH):
 
-Immediate power off. No GPS, no TX. TPL5111 keeps waking the device — once solar recharges above critical threshold, operation resumes.
+Immediate power off. No GPS, no TX. TPL5111 keeps waking the device — once solar recharges above critical threshold, operation resumes. **Exception:** if a magnet is detected (reed switch) while in critical battery state, the device enters configuration mode instead of powering off. This allows reconfiguring a depleted device via BLE without waiting for recharge.
 
 ### Safety Net: Shutdown Timer
 
@@ -402,7 +414,7 @@ With modulo=4 (~7h cycle): ~3-8 mAh/day. NCR18650 (3400 mAh): ~400-1000 days wit
 
 | Parameter | DTE Key | Default | RSPB | Description |
 |-----------|---------|---------|------|-------------|
-| SHUTDOWN_TIMER | PWP01 | 0 | **600** | Safety timeout (seconds) |
+| SHUTDOWN_TIMER | PWP01 | 0 | **900** | Safety timeout (seconds) |
 | BOOT_COUNTER | PWP02 | 0 | - | Read-only boot count |
 | BOOT_COUNTER_MODULO | PWP03 | 2 | **4** | Active cycle every N wakeups |
 | WAKEUP_PERIOD | PWP04 | 6300 | - | Read-only TPL5111 period (seconds) |
