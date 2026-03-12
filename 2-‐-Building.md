@@ -213,11 +213,7 @@ cmake ... -DMODEL=UW \
 cmake ... -DCMAKE_BUILD_TYPE=Release ..
 ```
 
-For detailed board-specific documentation see:
-- [LinkIt V4 KIM](boards/LinkIt-V4-KIM.md)
-- [LinkIt V4 SMD](boards/LinkIt-V4-SMD.md)
-- [LinkIt V4 LoRa](boards/LinkIt-V4-LoRa.md)
-- [RSPB](boards/RSPB.md)
+For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards).
 
 ## Building Unit Tests
 
