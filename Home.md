@@ -28,11 +28,7 @@ LinKit v4 Core is a multi-sensor wildlife tracker firmware running on nRF52840 (
 | **LinkIt V4 LoRa** | LoRaWAN (RAK3172) | Terrestrial LPWAN for gateway-covered areas |
 | **RSPB Tracker** | Argos (SMD, SPI) | Bird tracker with TPL5111 duty cycle wakeup |
 
-See dedicated board documentation:
-- [LinkIt V4 KIM](boards/LinkIt-V4-KIM.md)
-- [LinkIt V4 SMD](boards/LinkIt-V4-SMD.md)
-- [LinkIt V4 LoRa](boards/LinkIt-V4-LoRa.md)
-- [RSPB](boards/RSPB.md)
+See [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards) for detailed hardware specs, parameters, and configuration per board.
 
 ## Hardware
 
@@ -44,9 +40,11 @@ See dedicated board documentation:
 
 ## Wiki Structure
 
-1. [Quick Start Guide](1-Quick-Start.md) - Get up and running
-2. [Building the Project](2-Building.md) - CMake configuration and build options
-3. [Programming the Module](3-Programming.md) - Flashing, debugging, DFU
-4. [DTE Commands Reference](4-DTE-Commands/README.md) - DTE protocol and commands
-5. [Firmware Architecture](5-Architecture/README.md) - Code structure and design patterns
-6. [Development Guide](6-Development-Guide/README.md) - Adding parameters, services, sensors
+1. [Quick Start Guide](https://github.com/arribada/linkit-v4-core/wiki/1-%E2%80%90-Quick%E2%80%90Start) - Get up and running
+2. [Building the Project](https://github.com/arribada/linkit-v4-core/wiki/2-%E2%80%90-Building) - CMake configuration and build options
+3. [Programming the Module](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Programming) - Flashing, debugging, DFU
+4. [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards) - Hardware specs and configuration per board
+5. [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) - DTE protocol and commands
+6. [Firmware Architecture](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-Architecture) - Code structure and design patterns
+7. [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/7-%E2%80%90-Behavior) - Underwater mode, RSPB duty cycling, SWS algorithm
+8. [Development Guide](https://github.com/arribada/linkit-v4-core/wiki/8-%E2%80%90-Development%E2%80%90Guide) - Adding parameters, services, sensors
