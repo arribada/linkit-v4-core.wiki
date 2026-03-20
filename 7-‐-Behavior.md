@@ -503,3 +503,61 @@ $PARMW#017;IDP11=RSPB_MORTALITY_V1\r
 2. Pressure: constant value = no altitude change (stays on ground)
 3. Thermistor: temperature dropping toward ambient = loss of body heat
 4. GPS: same fixed position across consecutive sessions
+
+
+---
+
+## 5 - Reed Switch (Magnet) Gestures
+
+The reed switch (magnet) is used to control the device state. All actions require a **confirmation gesture** (release + re-engage within 2 seconds) to prevent accidental activation.
+
+### Gesture Timeline
+
+```
+  Magnet ON                                         Magnet OFF    Magnet ON
+     |                                                  |             |
+     v                                                  v             v
+  ENGAGE            SHORT_HOLD (3s)                  RELEASE      RE-ENGAGE
+  (white LED)       (rapid blink starts)             (2s window)  (confirmed!)
+                         |
+                         | still holding...
+                         v
+                    LONG_HOLD (6s)
+                    (rapid RED blink)
+```
+
+### Available Actions
+
+| Gesture | LED Feedback | Confirmation | Action |
+|---------|-------------|--------------|--------|
+| Hold 3s (from any non-config state) | Rapid BLUE blink | Release + re-engage within 2s | Enter BLE Configuration mode |
+| Hold 3s (from Configuration state) | Rapid GREEN blink | Release + re-engage within 2s | Exit Configuration mode |
+| Hold 6s (from any state) | Rapid RED blink | Release + re-engage within 2s | Power off |
+
+### How It Works
+
+1. **Place magnet** — LED turns white (ENGAGE)
+2. **Hold 3 seconds** — LED switches to rapid blue blink (SHORT_HOLD). The device is awaiting confirmation.
+3. **Release magnet** — 2-second confirmation window starts. LED continues rapid blinking.
+4. **Re-place magnet within 2s** — Action confirmed. Device transitions to the target state.
+5. **If no re-engage within 2s** — Confirmation cancelled. LED returns to normal state.
+
+If the magnet is held past 6 seconds, SHORT_HOLD is overridden by LONG_HOLD (power off confirmation, rapid red blink). The same release + re-engage confirmation is required.
+
+### LED Summary During Gestures
+
+| Phase | LED Color | Pattern |
+|-------|-----------|---------|
+| Magnet engaged | White | Solid |
+| Confirm enter BLE | Blue | Rapid flash (50ms) |
+| Confirm exit BLE | Green | Rapid flash (50ms) |
+| Confirm power off | Red | Rapid flash (50ms) |
+| Confirmation timeout | — | Returns to previous state |
+
+### Timing Parameters
+
+| Parameter | Value | Source |
+|-----------|-------|--------|
+| SHORT_HOLD threshold | 3000 ms | `ReedSwitch` constructor default |
+| LONG_HOLD threshold | 6000 ms | `ReedSwitch` constructor default |
+| Confirmation window | 2000 ms | `GenTracker::CONFIRMATION_TIMEOUT_MS` |
