@@ -1,6 +1,6 @@
 This page describes every configurable parameter in detail: what it controls, how it affects device behavior, and recommended values for common deployment scenarios.
 
-Parameters are read/written via the DTE protocol using 5-character keys (see [DTE Commands](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-DTE-commands)). Default values can be overridden at deployment time using DTE configuration templates.
+Parameters are read/written via the DTE protocol using 5-character keys (see [DTE Commands](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands)). Default values can be overridden at deployment time using DTE configuration templates.
 
 ---
 
