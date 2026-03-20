@@ -1,4 +1,4 @@
-# 1 - Quick Start Guide
+# 2 - Developer Quick Start
 
 ## Platform
 
@@ -71,9 +71,9 @@ Use the build scripts for each board variant:
 Or build manually with CMake (see [Building](https://github.com/arribada/linkit-v4-core/wiki/2-%E2%80%90-Building) for all options):
 
 ```bash
-mkdir -p ports/nrf52840/build/CORE && cd ports/nrf52840/build/CORE
+mkdir -p ports/nrf52840/build/LINKIT && cd ports/nrf52840/build/LINKIT
 cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
-  -DBOARD=LINKIT -DMODEL=UW -DENABLE_AXL_SENSOR=ON \
+  -DBOARD=LINKIT -DENABLE_AXL_SENSOR=ON \
   -DCMAKE_BUILD_TYPE=Debug -DDEBUG_LEVEL=4 ../..
 make -j$(nproc)
 ```
@@ -101,34 +101,23 @@ The merged hex is the recommended way to flash -- a single file with everything:
 ```bash
 # Flash merged hex (bootloader + SoftDevice + application)
 nrfjprog --recover
-nrfjprog -f nrf52 --program ports/nrf52840/build/CORE/LinkIt_CORE_board_merged-*.hex --sectorerase
+nrfjprog -f nrf52 --program ports/nrf52840/build/LINKIT/LinkIt_board_merged-*.hex --sectorerase
 nrfjprog -f nrf52 --reset
 ```
 
-Replace `CORE` with the appropriate build directory (`LINKIT_SMD`, `LINKIT_LORA`, `RSPB`) and adapt the file name accordingly (e.g., `LinkIt_RSPB_CORE_board_merged-*.hex`).
+Replace `LINKIT` with the appropriate build directory (`LINKIT_SMD`, `LINKIT_LORA`, `RSPB`) and adapt the file name accordingly (e.g., `LinkIt_RSPB_board_merged-*.hex`).
 
 For **development** (bootloader already on device, faster iteration):
 
 ```bash
 # Flash application only (preserves bootloader + SoftDevice)
-nrfjprog -f nrf52 --program ports/nrf52840/build/CORE/LinkIt_CORE_board-*.hex --sectorerase
+nrfjprog -f nrf52 --program ports/nrf52840/build/LINKIT/LinkIt_board-*.hex --sectorerase
 nrfjprog -f nrf52 --reset
 ```
 
 For **DFU update** over BLE (no J-Link needed), see [Programming](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Programming).
 
-### 6. Enter BLE Configuration Mode (Magnet Gesture)
-
-All magnet actions require a **confirmation gesture** to prevent accidental activation:
-
-1. **Place magnet** on the reed switch — LED turns white
-2. **Hold 3 seconds** — LED switches to **rapid blue blink** (confirmation pending)
-3. **Remove magnet** — 2-second confirmation window starts
-4. **Re-place magnet within 2 seconds** — confirmed, device enters BLE Configuration mode (blue flash)
-
-To **power off** the device, hold the magnet for **6 seconds** (rapid red blink), then release and re-place within 2 seconds.
-
-See [Behavior - Reed Switch Gestures](7-Behavior.md#5---reed-switch-magnet-gestures) for the full gesture reference.
+### 6. First Connection
 
 Connect to the device via BLE using **pylinkit** or the **LinkIt GUI tool**. DTE commands follow this format:
 
@@ -152,7 +141,7 @@ See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%
 
 | Script | Board | Communication | Build Dir |
 |--------|-------|--------------|-----------|
-| `scripts/build_core.sh` | LinkIt V4 | KIM (Argos) | `build/CORE/` |
+| `scripts/build_core.sh` | LinkIt V4 | KIM (Argos) | `build/LINKIT/` |
 | `scripts/build_linkitv4_smd.sh` | LinkIt V4 | SMD (Argos) | `build/LINKIT_SMD/` |
 | `scripts/build_linkitv4_lora.sh` | LinkIt V4 | LoRa RAK3172 | `build/LINKIT_LORA/` |
 | `scripts/build_rspb.sh` | RSPB | SMD (Argos) | `build/RSPB/` |
