@@ -1,5 +1,3 @@
-# 1 - User Guide
-
 How to activate, configure, and deploy a LinkIt V4 / RSPB tracker.
 
 ---
