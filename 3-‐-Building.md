@@ -215,7 +215,7 @@ cmake ... \
 cmake ... -DCMAKE_BUILD_TYPE=Release ..
 ```
 
-For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-Boards).
+For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards).
 
 # Building Unit Tests
 
