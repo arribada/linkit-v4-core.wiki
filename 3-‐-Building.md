@@ -1,5 +1,3 @@
-# 2 - Building the Project
-
 ## Environment Setup
 
 Before building for the first time, run the setup script to install and configure all required tools:
@@ -28,19 +26,13 @@ docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_core.sh
 
 For convenience, each board variant has a dedicated build script:
 
-| Script | Board | Comm Module | Build Dir | Default Model |
-|--------|-------|------------|-----------|---------------|
-| `scripts/build_core.sh` | LinkIt V4 | KIM | `build/CORE/` | CORE |
-| `scripts/build_linkitv4_smd.sh [MODEL]` | LinkIt V4 | SMD | `build/LINKIT_SMD/` | UW |
-| `scripts/build_linkitv4_lora.sh [MODEL]` | LinkIt V4 | LoRa | `build/LINKIT_LORA/` | UW |
-| `scripts/build_rspb.sh` | RSPB | SMD | `build/RSPB/` | CORE |
-| `scripts/build_unit_tests.sh` | - | - | `tests/build/` | - |
-
-The SMD and LoRa scripts accept an optional `MODEL` argument (default: `UW`):
-```bash
-./scripts/build_linkitv4_smd.sh SB    # Surface Bird model
-./scripts/build_linkitv4_lora.sh UW   # Underwater model (default)
-```
+| Script | Board | Comm Module | Build Dir |
+|--------|-------|------------|-----------|
+| `scripts/build_core.sh` | LinkIt V4 | KIM | `build/LINKIT/` |
+| `scripts/build_linkitv4_smd.sh` | LinkIt V4 | SMD | `build/LINKIT_SMD/` |
+| `scripts/build_linkitv4_lora.sh` | LinkIt V4 | LoRa | `build/LINKIT_LORA/` |
+| `scripts/build_rspb.sh` | RSPB | SMD | `build/RSPB/` |
+| `scripts/build_unit_tests.sh` | - | - | `tests/build/` |
 
 ## Directory Structure
 
@@ -87,20 +79,6 @@ make -j$(nproc)
 cmake -DBOARD=RSPB ..
 ```
 
-### Device Model (`MODEL`)
-
-| Value | Description | Key Defaults |
-|-------|-------------|-------------|
-| `SB` | Surface Bird | Pass prediction mode, 6 retries, 1h GNSS interval |
-| `UW` | Underwater | Legacy mode, underwater detection enabled, 240s acq timeout |
-| `CORE` | Core/Generic | Legacy mode, wireless charging enabled |
-
-The MODEL sets compile-time flags `MODEL_SB`, `MODEL_UW`, `MODEL_CORE` (one = 1, others = 0) and affects many default parameter values in `config_store.hpp`.
-
-```bash
-cmake -DMODEL=UW ..
-```
-
 ### Sensor Enable Flags
 
 These flags control conditional compilation via `#if ENABLE_*` guards throughout the codebase. When disabled, the corresponding ParamIDs, DTE keys, services, and drivers are excluded from the build.
@@ -115,9 +93,10 @@ These flags control conditional compilation via `#if ENABLE_*` guards throughout
 | `ENABLE_ALS_SENSOR` | 0 | LTR-303 ambient light sensor |
 | `ENABLE_CDT_SENSOR` | 0 | Conductivity-Depth-Temperature |
 | `ENABLE_CAM_SENSOR` | 0 | Camera trigger |
+| `ENABLE_MORTALITY_SENSOR` | 0 (LINKIT), 1 (RSPB) | Bird mortality detection service |
 
 ```bash
-cmake -DMODEL=UW -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
+cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 ```
 
 ### Other Build Options
@@ -140,26 +119,49 @@ When `BOARD=RSPB`, these are automatically set:
 | `EXTERNAL_WAKEUP` | 1 | TPL5111 periodic wakeup timer |
 | `WAKEUP_PERIOD` | 6300 | Wakeup interval in seconds (1h45) |
 | `ENABLE_THERMISTOR_SENSOR` | 1 | NTC thermistor enabled |
+| `ENABLE_MORTALITY_SENSOR` | 1 | Bird mortality detection |
 | `BATTERY_MONITOR_TYPE` | STC3117 | I2C fuel gauge |
 
 ### Satellite / Communication Module
 
 | Option | Description |
 |--------|-------------|
-| `ARGOS_SMD=ON` | Use Arribada SMD satellite module (SPI, A+ protocol) |
+| `ARGOS_SMD=ON` | Use Arribada SMD satellite module (SPI by default, A+ protocol) |
+| `ARGOS_SMD=ON` + `SMD_UART=ON` | Use Arribada SMD satellite module (AT/UART commands) |
 | `LORA_RAK3172=ON` | Use RAK3172-SiP LoRa module (UART, LoRaWAN 1.0.3) |
 | *(neither)* | Default: KIM2 module (CLS, UART, legacy Argos) |
 
 Only one communication module can be active at a time. `ARGOS_SMD` and `LORA_RAK3172` are mutually exclusive.
+
+#### SMD Transport: SPI vs AT/UART
+
+The SMD module supports two transport layers, selected at **compile time**:
+
+| | SPI (default) | AT/UART (`SMD_UART=ON`) |
+|---|---|---|
+| **Protocol** | Binary Protocol A+ (64-byte full-duplex frames) | Text-based AT commands (`AT+CMD=<params>\r\n`) |
+| **Interface** | SPI Master (125kHz, Mode 0) | Async UART |
+| **CMake flag** | Default (no extra flag needed) | `-DSMD_UART=ON` |
+| **Compile define** | `SMD_SPI=1` | `SMD_UART=1` |
+
+Both transports implement the same abstract `SmdSatCmd` interface (`ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd.hpp`), so the rest of the firmware is transport-agnostic.
+
+```bash
+# SPI mode (default)
+cmake -DBOARD=LINKIT -DARGOS_SMD=ON ...
+
+# AT/UART mode
+cmake -DBOARD=LINKIT -DARGOS_SMD=ON -DSMD_UART=ON ...
+```
 
 ## Build Examples per Board
 
 ### LinkIt V4 with KIM (default)
 
 ```bash
-mkdir -p ports/nrf52840/build/CORE && cd ports/nrf52840/build/CORE
+mkdir -p ports/nrf52840/build/LINKIT && cd ports/nrf52840/build/LINKIT
 cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
-  -DBOARD=LINKIT -DMODEL=UW -DENABLE_AXL_SENSOR=ON \
+  -DBOARD=LINKIT -DENABLE_AXL_SENSOR=ON \
   -DCMAKE_BUILD_TYPE=Debug -DDEBUG_LEVEL=4 ../..
 make -j$(nproc)
 ```
@@ -169,7 +171,7 @@ make -j$(nproc)
 ```bash
 mkdir -p ports/nrf52840/build/LINKIT_SMD && cd ports/nrf52840/build/LINKIT_SMD
 cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
-  -DBOARD=LINKIT -DMODEL=UW -DARGOS_SMD=ON -DENABLE_AXL_SENSOR=ON \
+  -DBOARD=LINKIT -DARGOS_SMD=ON -DENABLE_AXL_SENSOR=ON \
   -DCMAKE_BUILD_TYPE=Debug -DDEBUG_LEVEL=4 ../..
 make -j$(nproc)
 ```
@@ -179,7 +181,7 @@ make -j$(nproc)
 ```bash
 mkdir -p ports/nrf52840/build/LINKIT_LORA && cd ports/nrf52840/build/LINKIT_LORA
 cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
-  -DBOARD=LINKIT -DMODEL=UW -DLORA_RAK3172=ON -DENABLE_AXL_SENSOR=ON \
+  -DBOARD=LINKIT -DLORA_RAK3172=ON -DENABLE_AXL_SENSOR=ON \
   -DCMAKE_BUILD_TYPE=Debug -DDEBUG_LEVEL=4 ../..
 make -j$(nproc)
 ```
@@ -189,7 +191,7 @@ make -j$(nproc)
 ```bash
 mkdir -p ports/nrf52840/build/RSPB && cd ports/nrf52840/build/RSPB
 cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
-  -DBOARD=RSPB -DMODEL=CORE -DARGOS_SMD=ON \
+  -DBOARD=RSPB -DARGOS_SMD=ON \
   -DENABLE_PRESSURE_SENSOR=ON -DENABLE_AXL_SENSOR=ON \
   -DCMAKE_BUILD_TYPE=Debug -DDEBUG_LEVEL=4 ../..
 make -j$(nproc)
@@ -198,11 +200,11 @@ make -j$(nproc)
 ### Additional Examples
 
 ```bash
-# LinkIt V4 UW with pressure sensor (KIM)
-cmake ... -DMODEL=UW -DENABLE_PRESSURE_SENSOR=1 ..
+# LinkIt V4 with pressure sensor (KIM)
+cmake ... -DENABLE_PRESSURE_SENSOR=1 ..
 
 # LinkIt V4 with all sensors
-cmake ... -DMODEL=UW \
+cmake ... \
   -DENABLE_PRESSURE_SENSOR=1 \
   -DENABLE_SEA_TEMP_SENSOR=1 \
   -DENABLE_PH_SENSOR=1 \
@@ -213,7 +215,7 @@ cmake ... -DMODEL=UW \
 cmake ... -DCMAKE_BUILD_TYPE=Release ..
 ```
 
-For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards).
+For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-Boards).
 
 ## Building Unit Tests
 
