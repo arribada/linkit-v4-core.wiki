@@ -117,7 +117,18 @@ nrfjprog -f nrf52 --reset
 
 For **DFU update** over BLE (no J-Link needed), see [Programming](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Programming).
 
-### 6. First Connection
+### 6. Enter BLE Configuration Mode (Magnet Gesture)
+
+All magnet actions require a **confirmation gesture** to prevent accidental activation:
+
+1. **Place magnet** on the reed switch — LED turns white
+2. **Hold 3 seconds** — LED switches to **rapid blue blink** (confirmation pending)
+3. **Remove magnet** — 2-second confirmation window starts
+4. **Re-place magnet within 2 seconds** — confirmed, device enters BLE Configuration mode (blue flash)
+
+To **power off** the device, hold the magnet for **6 seconds** (rapid red blink), then release and re-place within 2 seconds.
+
+See [Behavior - Reed Switch Gestures](7-Behavior.md#5---reed-switch-magnet-gestures) for the full gesture reference.
 
 Connect to the device via BLE using **pylinkit** or the **LinkIt GUI tool**. DTE commands follow this format:
 
