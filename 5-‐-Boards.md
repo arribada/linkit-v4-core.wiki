@@ -6,7 +6,7 @@ All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7
 |---|---|---|---|---|
 | **Comm Module** | KIM2 (CLS) | SMD (Arribada) | RAK3172-SiP | SMD (Arribada) |
 | **Comm Interface** | UART | SPI | UART | SPI |
-| **Protocol** | Argos Legacy | Argos A+ | LoRaWAN 1.0.3 | Argos A+ |
+| **Protocol** | Argos Legacy (AT) | Argos A+ (ou AT) | LoRaWAN 1.0.3 | Argos A+ (ou AT) |
 | **Coverage** | Global (satellite) | Global (satellite) | Terrestrial (gateway) | Global (satellite) |
 | **Battery Monitor** | Analog ADC | Analog ADC | Analog ADC | STC3117 fuel gauge |
 | **Power-on** | Reed switch (3s) | Reed switch (3s) | Reed switch (3s) | TPL5111 timer |
@@ -17,7 +17,7 @@ All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7
 | **Build Script** | `build_core.sh` | `build_linkitv4_smd.sh` | `build_linkitv4_lora.sh` | `build_rspb.sh` |
 | **Build Dir** | `build/LINKIT/` | `build/LINKIT_SMD/` | `build/LINKIT_LORA/` | `build/RSPB/` |
 | **CMake Key Flags** | `BOARD=LINKIT` | `BOARD=LINKIT ARGOS_SMD=ON` | `BOARD=LINKIT LORA_RAK3172=ON` | `BOARD=RSPB ARGOS_SMD=ON` |
-| **Hardware Repo** | [kim-only](https://github.com/arribada/linkit-v4-hw/tree/kim-only) | [smd-only](https://github.com/arribada/linkit-v4-hw/tree/smd-only) | - | - |
+| **Hardware Repo** | [kim-only](https://github.com/arribada/linkit-v4-hw/tree/kim-only) | [smd-only](https://github.com/arribada/linkit-v4-hw/tree/smd-only) | [lora-sip-smd](https://github.com/arribada/lora-smd-rak3172sip) | - |
 
 For build and flash instructions, see [Building](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Building) and [Programming](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Programming).
 
