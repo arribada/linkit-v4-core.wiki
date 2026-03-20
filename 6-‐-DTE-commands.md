@@ -390,7 +390,9 @@ $SMDTST#000;\r
 
 ## SMDCD -- SMD Credentials Write
 
-Write credentials to the SMD module and save to config store.
+Write SMD credentials to the **config store**. The firmware automatically writes them to the SMD hardware at the next TX (dirty flag mechanism — no immediate hardware write).
+
+This is equivalent to calling `PARMW` on IDP12, IDT06, IDP13, IDP14 individually, but in a single command for backward compatibility with pylinkit.
 
 Args: `id` (uint), `addr` (hex), `seckey` (text), `radioconf` (text).
 
@@ -400,6 +402,8 @@ $SMDCD#LEN;12345,ABCDEF01,0123456789ABCDEF,<radioconf>\r
 ```
 
 Updates: `ARGOS_DECID` (IDP12), `ARGOS_HEXID` (IDT06), `ARGOS_SECKEY` (IDP13), `ARGOS_RADIOCONF` (IDP14).
+
+**Note:** When `ARGOS_ADAPTIVE_MODULATION` (ARP54) is enabled, the master RCONF (IDP14) is ignored at runtime. Instead, per-modulation RCONFs (ARP51/52/53) are used. Configure these via `PARMW`.
 
 ---
 
