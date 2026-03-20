@@ -100,12 +100,22 @@ The SMD module uses a framed protocol with:
 
 ## SMD Credentials
 
-Before the SMD module can transmit, credentials must be loaded:
+Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via `PARMW` or `SMDCD`, and automatically pushed to the SMD hardware at the next power-on (dirty flag mechanism).
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
+| ARGOS_DECID | IDP12 | Argos decimal platform ID |
+| ARGOS_HEXID | IDT06 | Argos hex platform ID (address) |
 | ARGOS_SECKEY | IDP13 | Security key (KMAC) for A+ protocol |
-| ARGOS_RADIOCONF | IDP14 | Radio configuration data |
+| ARGOS_RADIOCONF | IDP14 | Master radio configuration (used when adaptive modulation OFF) |
+
+**Adaptive modulation** (ARP54): When enabled, per-modulation RCONFs are used instead of the master:
+
+| Parameter | DTE Key | Default | Description |
+|-----------|---------|---------|-------------|
+| ARGOS_RADIOCONF_LDK | ARP51 | (factory) | RCONF for LDK modulation (16 bytes) |
+| ARGOS_RADIOCONF_LDA2 | ARP52 | (factory) | RCONF for LDA2 modulation (24 bytes) |
+| ARGOS_RADIOCONF_VLDA4 | ARP53 | (factory) | RCONF for VLDA4 modulation (3 bytes) |
 
 ```bash
  Via pylinkit
@@ -121,7 +131,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smds
 | PASPW | Write pass prediction (AOP) data |
 | SMDDFU | SMD module firmware update (DFU over SPI) |
 | SMDTST | SMD SPI connectivity test |
-| SMDCD | Write SMD credentials (security key + radio config) |
+| SMDCD | Write SMD credentials to config store (auto-written to hardware at next TX) |
 
 ## SMD vs KIM
 
@@ -350,4 +360,15 @@ PARMW,GNP01,1          # GNSS enabled
 PARMW,GNP05,120        # GNSS acquisition timeout = 120s
 PARMW,PWP03,2          # Run every 2nd boot (effective period = 3.5h)
 PARMW,PWP01,3600       # Stay awake max 1 hour per cycle
+
+# Mortality detection (optional)
+PARMW,MTP01,1          # Enable mortality detection
+PARMW,MTP02,10         # Activity < 10/255 = immobile
+PARMW,MTP03,25         # Body temp < 25°C = hypothermic
+PARMW,MTP04,50         # GPS < 50m between sessions = stationary
+PARMW,MTP05,3          # 3 consecutive days to confirm
+
+# Adaptive modulation (optional, for LDK short packets)
+PARMW,ARP54,1          # Enable adaptive modulation
+PARMW,RSP01,1          # Use RSPB_SHORT format (LDK, 122 bits)
 ```
