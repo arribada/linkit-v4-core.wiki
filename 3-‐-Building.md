@@ -1,4 +1,4 @@
-## Environment Setup
+# Environment Setup
 
 Before building for the first time, run the setup script to install and configure all required tools:
 
@@ -22,7 +22,7 @@ docker build -t linkit-v4-build .
 docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_core.sh
 ```
 
-## Build Scripts
+# Build Scripts
 
 For convenience, each board variant has a dedicated build script:
 
@@ -34,7 +34,7 @@ For convenience, each board variant has a dedicated build script:
 | `scripts/build_rspb.sh` | RSPB | SMD | `build/RSPB/` |
 | `scripts/build_unit_tests.sh` | - | - | `tests/build/` |
 
-## Directory Structure
+# Directory Structure
 
 ```
 linkit-v4-core/
@@ -57,7 +57,7 @@ linkit-v4-core/
 └── docs/                    # Configuration files (.cfg)
 ```
 
-## CMake Configuration
+# CMake Configuration
 
 The firmware is built from `ports/nrf52840/`:
 
@@ -68,7 +68,7 @@ cmake [OPTIONS] ..
 make -j$(nproc)
 ```
 
-### Board Selection (`BOARD`)
+## Board Selection (`BOARD`)
 
 | Value | Description | BSP Directory |
 |-------|-------------|---------------|
@@ -79,7 +79,7 @@ make -j$(nproc)
 cmake -DBOARD=RSPB ..
 ```
 
-### Sensor Enable Flags
+## Sensor Enable Flags
 
 These flags control conditional compilation via `#if ENABLE_*` guards throughout the codebase. When disabled, the corresponding ParamIDs, DTE keys, services, and drivers are excluded from the build.
 
@@ -99,7 +99,7 @@ These flags control conditional compilation via `#if ENABLE_*` guards throughout
 cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 ```
 
-### Other Build Options
+## Other Build Options
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -110,7 +110,7 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | `DEBUG_LEVEL` | 3 | Debug verbosity (0=off, 3=trace) |
 | `CMAKE_BUILD_TYPE` | Debug | Debug or Release |
 
-### RSPB-Specific Options
+## RSPB-Specific Options
 
 When `BOARD=RSPB`, these are automatically set:
 
@@ -122,7 +122,7 @@ When `BOARD=RSPB`, these are automatically set:
 | `ENABLE_MORTALITY_SENSOR` | 1 | Bird mortality detection |
 | `BATTERY_MONITOR_TYPE` | STC3117 | I2C fuel gauge |
 
-### Satellite / Communication Module
+## Satellite / Communication Module
 
 | Option | Description |
 |--------|-------------|
@@ -133,7 +133,7 @@ When `BOARD=RSPB`, these are automatically set:
 
 Only one communication module can be active at a time. `ARGOS_SMD` and `LORA_RAK3172` are mutually exclusive.
 
-#### SMD Transport: SPI vs AT/UART
+### SMD Transport: SPI vs AT/UART
 
 The SMD module supports two transport layers, selected at **compile time**:
 
@@ -147,16 +147,16 @@ The SMD module supports two transport layers, selected at **compile time**:
 Both transports implement the same abstract `SmdSatCmd` interface (`ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd.hpp`), so the rest of the firmware is transport-agnostic.
 
 ```bash
-# SPI mode (default)
+ SPI mode (default)
 cmake -DBOARD=LINKIT -DARGOS_SMD=ON ...
 
-# AT/UART mode
+ AT/UART mode
 cmake -DBOARD=LINKIT -DARGOS_SMD=ON -DSMD_UART=ON ...
 ```
 
-## Build Examples per Board
+# Build Examples per Board
 
-### LinkIt V4 with KIM (default)
+## LinkIt V4 with KIM (default)
 
 ```bash
 mkdir -p ports/nrf52840/build/LINKIT && cd ports/nrf52840/build/LINKIT
@@ -166,7 +166,7 @@ cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
 make -j$(nproc)
 ```
 
-### LinkIt V4 with SMD
+## LinkIt V4 with SMD
 
 ```bash
 mkdir -p ports/nrf52840/build/LINKIT_SMD && cd ports/nrf52840/build/LINKIT_SMD
@@ -176,7 +176,7 @@ cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
 make -j$(nproc)
 ```
 
-### LinkIt V4 with LoRa
+## LinkIt V4 with LoRa
 
 ```bash
 mkdir -p ports/nrf52840/build/LINKIT_LORA && cd ports/nrf52840/build/LINKIT_LORA
@@ -186,7 +186,7 @@ cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
 make -j$(nproc)
 ```
 
-### RSPB with SMD
+## RSPB with SMD
 
 ```bash
 mkdir -p ports/nrf52840/build/RSPB && cd ports/nrf52840/build/RSPB
@@ -197,13 +197,13 @@ cmake -DCMAKE_TOOLCHAIN_FILE=../../toolchain_arm_gcc_nrf52.cmake \
 make -j$(nproc)
 ```
 
-### Additional Examples
+## Additional Examples
 
 ```bash
-# LinkIt V4 with pressure sensor (KIM)
+ LinkIt V4 with pressure sensor (KIM)
 cmake ... -DENABLE_PRESSURE_SENSOR=1 ..
 
-# LinkIt V4 with all sensors
+ LinkIt V4 with all sensors
 cmake ... \
   -DENABLE_PRESSURE_SENSOR=1 \
   -DENABLE_SEA_TEMP_SENSOR=1 \
@@ -211,13 +211,13 @@ cmake ... \
   -DENABLE_ALS_SENSOR=1 \
   -DENABLE_CDT_SENSOR=1 ..
 
-# Release build for production
+ Release build for production
 cmake ... -DCMAKE_BUILD_TYPE=Release ..
 ```
 
 For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-Boards).
 
-## Building Unit Tests
+# Building Unit Tests
 
 Tests are built separately with CppUTest:
 
@@ -227,16 +227,16 @@ mkdir build && cd build
 cmake ..
 make -j$(nproc)
 
-# Run all tests
+ Run all tests
 ctest --output-on-failure
 
-# Run specific test
+ Run specific test
 ./TrackerTests -g PressureSensorTest
 ```
 
 The test build defines all `ENABLE_*` flags to 1 so all code paths are compiled and tested regardless of the target board configuration.
 
-## Impact of ENABLE_* Flags on Code
+# Impact of ENABLE_* Flags on Code
 
 The `ENABLE_*` flags have a cascading effect through the codebase:
 
