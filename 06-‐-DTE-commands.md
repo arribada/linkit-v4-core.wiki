@@ -544,5 +544,5 @@ Reset the device to exit bridge mode.
 
 # Parameter Reference
 
-For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](9-Parameters.md).
+For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](09-Parameters.md).
 
