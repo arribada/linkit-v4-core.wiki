@@ -34,7 +34,7 @@ nrfjprog -f nrf52 --reset
 
 All paths are relative to `ports/nrf52840/`.
 
-> **Note:** The merged hex is only generated if the bootloader has been built first. See [Developer Quick Start - Build the Bootloader](2-Developer-Quick-Start.md#4-build-the-bootloader-first-time-only).
+> **Note:** The merged hex is only generated if the bootloader has been built first. See [Developer Quick Start - Build the Bootloader](02-Developer-Quick-Start.md#4-build-the-bootloader-first-time-only).
 
 ### App-Only Flash (Development)
 
@@ -262,7 +262,7 @@ $PARMW#010;GNP01=1    # Write a parameter
 $PWRON#001;3           # Power on satellite module
 ```
 
-See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-DTE-commands) for the full protocol specification and command set.
+See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands) for the full protocol specification and command set.
 
 ---
 
@@ -344,7 +344,7 @@ nrfjprog -f nrf52 --reset
 
 # Next Steps
 
-- [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
-- [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-DTE-commands) — Full protocol and command documentation
-- [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/7-%E2%80%90-Architecture) — Firmware design and service model
+- [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
+- [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands) — Full protocol and command documentation
+- [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/07-%E2%80%90-Architecture) — Firmware design and service model
 - [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
