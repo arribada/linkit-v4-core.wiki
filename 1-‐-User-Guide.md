@@ -2,7 +2,7 @@ How to activate, configure, and deploy a LinkIt V4 / RSPB tracker.
 
 ---
 
-## What the Tracker Does
+# What the Tracker Does
 
 The LinkIt V4 is a GPS/satellite wildlife tracker. Once deployed, it autonomously:
 
@@ -15,7 +15,7 @@ Data is received through the Argos/Kineis satellite network and made available o
 
 ---
 
-## Board Variants at a Glance
+# Board Variants at a Glance
 
 | Tracker | Use Case | Communication | Power Control |
 |---------|----------|---------------|---------------|
@@ -26,11 +26,11 @@ Data is received through the Argos/Kineis satellite network and made available o
 
 ---
 
-## Power On / Off (LinkIt V4)
+# Power On / Off (LinkIt V4)
 
 The tracker uses a **reed switch** activated by a magnet. All actions require a **confirmation gesture**: hold, release, then re-engage the magnet within 2 seconds.
 
-### Power On (from Off state)
+## Power On (from Off state)
 
 1. Place the magnet on the reed switch area
 2. Hold for **3 seconds** — LED blinks **blue rapidly**
@@ -38,7 +38,7 @@ The tracker uses a **reed switch** activated by a magnet. All actions require a 
 4. Re-engage the magnet **within 2 seconds** to confirm
 5. The tracker boots (white flashing LED), then enters operational mode
 
-### Enter Configuration Mode (from Operational state)
+## Enter Configuration Mode (from Operational state)
 
 1. Place the magnet — LED turns white (magnet detected)
 2. Hold for **3 seconds** — LED blinks **blue rapidly** (config confirmation)
@@ -46,7 +46,7 @@ The tracker uses a **reed switch** activated by a magnet. All actions require a 
 4. Re-engage **within 2 seconds** to confirm
 5. LED turns blue — BLE advertising starts, you can connect
 
-### Exit Configuration Mode
+## Exit Configuration Mode
 
 1. Place the magnet while in configuration
 2. Hold for **3 seconds** — LED blinks **green rapidly** (exit config confirmation)
@@ -54,7 +54,7 @@ The tracker uses a **reed switch** activated by a magnet. All actions require a 
 4. Re-engage **within 2 seconds** to confirm
 5. Tracker returns to operational mode
 
-### Power Off
+## Power Off
 
 1. Place the magnet
 2. Hold for **6 seconds** — LED blinks **red rapidly** (power off confirmation)
@@ -64,13 +64,21 @@ The tracker uses a **reed switch** activated by a magnet. All actions require a 
 
 > **Timeout:** If you don't re-engage within 2 seconds, the action is cancelled and the tracker returns to its previous state.
 
-### RSPB Tracker
+## Timing Reference
+
+| Parameter | Value |
+|-----------|-------|
+| Short hold (enter/exit config) | 3 seconds |
+| Long hold (power off) | 6 seconds |
+| Confirmation window | 2 seconds |
+
+## RSPB Tracker
 
 The RSPB board uses an external TPL5111 timer — it powers on/off automatically. If a magnet is present at boot, the tracker enters configuration mode directly.
 
 ---
 
-## LED Indicators
+# LED Indicators
 
 The RGB LED provides visual feedback on the tracker state:
 
@@ -94,26 +102,26 @@ The RGB LED provides visual feedback on the tracker state:
 
 ---
 
-## Connecting to the Tracker
+# Connecting to the Tracker
 
-### Via BLE (Configuration Mode)
+## Via BLE (Configuration Mode)
 
 1. Put the tracker in configuration mode (magnet gesture above)
 2. Use one of these tools to connect via Bluetooth Low Energy:
    - **LinkIt GUI** — graphical configuration tool
    - **pylinkit** — Python command-line tool
 
-### Via USB (LinkIt V4 only)
+## Via USB (LinkIt V4 only)
 
 LinkIt V4 boards expose a USB CDC serial port when connected via USB. You can use any serial terminal (115200 baud) to send DTE commands directly.
 
 ---
 
-## Basic Configuration
+# Basic Configuration
 
 Parameters are read and written using DTE commands. The most common parameters:
 
-### GPS
+## GPS
 
 | Parameter | Key | Description | Typical Value |
 |-----------|-----|-------------|---------------|
@@ -122,7 +130,7 @@ Parameters are read and written using DTE commands. The most common parameters:
 | GNSS Dynamic Model | GNP11 | Motion model (0=Portable, 5=Sea, 6=Airborne) | 5 (marine) or 6 (birds) |
 | Trigger on Surfaced | GNP25 | Start GPS immediately on surface detection | 1 |
 
-### Argos Satellite TX
+## Argos Satellite TX
 
 | Parameter | Key | Description | Typical Value |
 |-----------|-----|-------------|---------------|
@@ -130,7 +138,7 @@ Parameters are read and written using DTE commands. The most common parameters:
 | TX Interval | ARP05 | Seconds between transmissions (TR_NOM) | 60 |
 | Dry Time Before TX | UNP02 | Wait N seconds at surface before first TX | 0 |
 
-### Underwater Detection (marine models)
+## Underwater Detection (marine models)
 
 | Parameter | Key | Description | Typical Value |
 |-----------|-----|-------------|---------------|
@@ -139,33 +147,33 @@ Parameters are read and written using DTE commands. The most common parameters:
 | Sampling Freq (surface) | UNP04 | Seconds between SWS samples at surface | 10 |
 | Sampling Freq (underwater) | UNP03 | Seconds between SWS samples underwater | 2 |
 
-### Battery Management
+## Battery Management
 
 | Parameter | Key | Description | Typical Value |
 |-----------|-----|-------------|---------------|
 | Low Battery Threshold | PPP01 | Voltage (mV) to enter low-battery mode | 3400 |
 
-### Example: Configure via DTE Commands
+## Example: Configure via DTE Commands
 
 ```
-# Enable GPS with sea model, 240s timeout
+ Enable GPS with sea model, 240s timeout
 $PARMW#01C;GNP01=1,GNP05=240,GNP11=5
 
-# Argos surfacing burst mode, 60s interval
+ Argos surfacing burst mode, 60s interval
 $PARMW#018;ARP01=5,ARP05=60
 
-# Enable underwater detection (SWS), fast sampling
+ Enable underwater detection (SWS), fast sampling
 $PARMW#018;UNP01=1,UNP10=0,UNP03=2
 
-# Read back all parameters to verify
+ Read back all parameters to verify
 $PARMR#000;
 ```
 
 ---
 
-## Typical Deployment Scenarios
+# Typical Deployment Scenarios
 
-### Marine Turtle
+## Marine Turtle
 
 - **Argos Mode:** Surfacing Burst (`ARP01=5`) — Doppler bursts on surface, then GPS positions
 - **Underwater Detection:** SWS enabled (`UNP01=1, UNP10=0`)
@@ -174,34 +182,34 @@ $PARMR#000;
 
 See the [GUI Parameter Reference](GUI-Parameter-Reference.md) "Scenario A" for a detailed walkthrough.
 
-### Bird Tracking (RSPB)
+## Bird Tracking (RSPB)
 
 - **Argos Mode:** Pass Prediction (`ARP01=1`) — TX during satellite passes
 - **Underwater Detection:** Disabled (`UNP01=0`)
 - **GPS Model:** Airborne (`GNP11=6`)
 - **Duty Cycling:** TPL5111 auto-wakeup, controlled by `BOOT_COUNTER_MODULO`
 
-See [RSPB Behavior](13-RSPB-Mortality-Tracker.md) for details.
+See [RSPB Behavior](12-RSPB-Mortality-Tracker.md) for details.
 
 ---
 
-## Retrieving Data
+# Retrieving Data
 
-### Satellite Data (Argos/Kineis)
+## Satellite Data (Argos/Kineis)
 
 Transmitted data is available on the **CLS/Kineis ArgosWeb** platform. The tracker ID is linked to your Argos program number.
 
-### On-Device Logs
+## On-Device Logs
 
 Sensor data is also logged to on-board flash memory. To retrieve logs:
 
 ```
-# List available log files
+ List available log files
 $DUMPD#006;GNSS01
 $DUMPD#006;AXL001
 $DUMPD#006;PRESS1
 
-# Dump all logs
+ Dump all logs
 $DUMPD#000;
 ```
 
@@ -209,7 +217,7 @@ Logs are CSV-formatted and include timestamps.
 
 ---
 
-## Firmware Update (DFU)
+# Firmware Update (DFU)
 
 The tracker supports over-the-air firmware updates via BLE:
 
@@ -223,7 +231,7 @@ See [Programming](3-Programming.md) for details.
 
 ---
 
-## Troubleshooting
+# Troubleshooting
 
 | Symptom | Possible Cause | Action |
 |---------|---------------|--------|
@@ -236,12 +244,11 @@ See [Programming](3-Programming.md) for details.
 
 ---
 
-## Next Steps
+# Next Steps
 
 - [GUI Parameter Reference](GUI-Parameter-Reference.md) — Full parameter list and deployment scenarios
-- [Application Behavior](8-Behavior.md) — General behavior overview
 - [DTE Commands Reference](6-DTE-Commands.md) — Complete command protocol
 - [Board Variants](5-Boards.md) — Hardware differences between boards
-- [LinkIt UW Behavior](12-LinkIt-UW-Behavior.md) — Underwater mode, SWS, Argos TX modes
-- [RSPB Tracker](13-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
+- [LinkIt UW Behavior](11-LinkIt-UW-Behavior.md) — Underwater mode, SWS, Argos TX modes
+- [RSPB Tracker](12-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
 - [Developer Quick Start](2-Developer-Quick-Start.md) — Building firmware from source
