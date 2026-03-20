@@ -1,5 +1,3 @@
-# 5 - DTE Commands Reference
-
 The DTE (Data Terminal Equipment) protocol is the primary interface for configuring and querying the tracker. It is used by **pylinkit**, the **LinkIt GUI tool**, and any BLE/UART terminal to communicate with the firmware.
 
 ## Protocol Framing
@@ -300,6 +298,7 @@ Paginated CSV dump of sensor logs. Call repeatedly until `mmm == MMM`.
 | 8 | Pressure |
 | 9 | Thermistor |
 | A | TSYS01 |
+| B | Mortality (RSPB) |
 
 ```
 $DUMPD#001;1\r
@@ -316,6 +315,7 @@ Response: `mmm` (page index), `MMM` (max page index), `data` (base64 CSV). Max 8
 | 2 | System |
 | 3 | ALL |
 | 4-12 | ALS, PH, RTD, CDT, Camera, AXL, Pressure, Thermistor, TSYS01 |
+| 13 | Mortality |
 
 ```
 $ERASE#001;3\r
