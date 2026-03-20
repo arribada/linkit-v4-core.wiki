@@ -1,8 +1,8 @@
 The DTE (Data Terminal Equipment) protocol is the primary interface for configuring and querying the tracker. It is used by **pylinkit**, the **LinkIt GUI tool**, and any BLE/UART terminal to communicate with the firmware.
 
-## Protocol Framing
+# Protocol Framing
 
-### Request Format
+## Request Format
 
 ```
 $COMMAND#LEN;PAYLOAD\r
@@ -18,7 +18,7 @@ $COMMAND#LEN;PAYLOAD\r
 | `PAYLOAD` | Command-specific payload (comma-separated) |
 | `\r` | Carriage return terminator |
 
-### Response Format
+## Response Format
 
 **Success:**
 ```
@@ -30,7 +30,7 @@ $O;COMMAND#LEN;PAYLOAD\r
 $N;COMMAND#LEN;ERROR_CODE\r
 ```
 
-### Error Codes
+## Error Codes
 
 | Code | Name | Description |
 |------|------|-------------|
@@ -48,7 +48,7 @@ $N;COMMAND#LEN;ERROR_CODE\r
 
 ---
 
-## Command Summary
+# Command Summary
 
 | Command | Description |
 |---------|-------------|
@@ -90,7 +90,7 @@ $N;COMMAND#LEN;ERROR_CODE\r
 
 ---
 
-## Parameter Key Naming Convention
+# Parameter Key Naming Convention
 
 Parameter keys are 5 characters: 3-letter prefix + 2-digit number. The third character indicates the type:
 
@@ -127,9 +127,9 @@ Parameter keys are 5 characters: 3-letter prefix + 2-digit number. The third cha
 
 ---
 
-## Parameter Commands
+# Parameter Commands
 
-### PARML -- List All Parameter Keys
+## PARML -- List All Parameter Keys
 
 ```
 $PARML#000;\r
@@ -138,7 +138,7 @@ $PARML#000;\r
 
 Returns all implemented DTE keys. The exact set depends on the build configuration.
 
-### PARMR -- Read Parameters
+## PARMR -- Read Parameters
 
 Read one or more values by key, or all "P"-type parameters when called empty.
 
@@ -148,7 +148,7 @@ $PARMR#00F;GNP01,ARP05,ARP01\r     # Read specific parameters
 → $O;PARMR#01B;GNP01=1,ARP05=60,ARP01=2\r
 ```
 
-### PARMW -- Write Parameters
+## PARMW -- Write Parameters
 
 Write one or more key=value pairs. Read-only parameters are silently skipped. Triggers `CONFIG_UPDATED` after saving.
 
@@ -159,7 +159,7 @@ $PARMW#011;GNP01=1,ARP05=120\r
 
 Error 4 (VALUE_OUT_OF_RANGE) if a value exceeds the parameter's allowed range.
 
-#### Commonly Used Parameters
+### Commonly Used Parameters
 
 | Key | Name | Type | Range | Description |
 |-----|------|------|-------|-------------|
@@ -175,7 +175,7 @@ Error 4 (VALUE_OUT_OF_RANGE) if a value exceeds the parameter's allowed range.
 | LBP02 | LB_THRESHOLD | UINT | 0-100 | Low battery threshold (%) |
 | DBP01 | DEBUG_OUTPUT_MODE | ENUM | 0-2 | 0=UART, 1=USB_CDC, 2=BLE_NUS |
 
-### STATR -- Read Status/Telemetry
+## STATR -- Read Status/Telemetry
 
 Identical to PARMR but filters for "T"-type keys when called empty.
 
@@ -185,7 +185,7 @@ $STATR#00A;ART02,IDT03\r       # Read specific keys
 → $O;STATR#013;ART02=0,IDT03=V0.1\r
 ```
 
-#### Default Telemetry Keys
+### Default Telemetry Keys
 
 | Key | Name | Description |
 |-----|------|-------------|
@@ -202,16 +202,16 @@ $STATR#00A;ART02,IDT03\r       # Read specific keys
 
 ---
 
-## Device Commands
+# Device Commands
 
-### PROFR -- Read Profile Name
+## PROFR -- Read Profile Name
 
 ```
 $PROFR#000;\r
 → $O;PROFR#018;Profile Name For Tracker\r
 ```
 
-### PROFW -- Write Profile Name
+## PROFW -- Write Profile Name
 
 Max 128 characters.
 
@@ -220,7 +220,7 @@ $PROFW#018;Profile Name For Tracker\r
 → $O;PROFW#000;\r
 ```
 
-### FACTW -- Factory Reset
+## FACTW -- Factory Reset
 
 Restore all parameters to factory defaults. Device reboots after response.
 
@@ -229,14 +229,14 @@ $FACTW#000;\r
 → $O;FACTW#000;\r
 ```
 
-### RSTBW -- Reboot Device
+## RSTBW -- Reboot Device
 
 ```
 $RSTBW#000;\r
 → $O;RSTBW#000;\r
 ```
 
-### RSTVW -- Reset Variable
+## RSTVW -- Reset Variable
 
 Reset a runtime counter to zero.
 
@@ -252,7 +252,7 @@ $RSTVW#001;1\r
 → $O;RSTVW#000;\r
 ```
 
-### SECUR -- Security Access
+## SECUR -- Security Access
 
 Authenticate for privileged operations (OTA, etc.). Accepts code `0x12345678` or the device's `ARGOS_DECID`.
 
@@ -261,7 +261,7 @@ $SECUR#008;12345678\r
 → $O;SECUR#000;\r
 ```
 
-### RTCW -- Set RTC
+## RTCW -- Set RTC
 
 Set the device RTC to a Unix timestamp. On RSPB builds, also updates `LAST_KNOWN_RTC` (PWP06) for the pseudo-RTC chain.
 
@@ -272,7 +272,7 @@ $RTCW#00A;1708444800\r
 
 Read back via: `$STATR#005;SYT01\r`
 
-### DUMPM -- Dump Memory
+## DUMPM -- Dump Memory
 
 Read raw memory as base64. Max length: `0x500`.
 
@@ -281,7 +281,7 @@ $DUMPM#007;100,200\r
 → $O;DUMPM#LEN;<base64_data>\r
 ```
 
-### DUMPD -- Dump Log Data
+## DUMPD -- Dump Log Data
 
 Paginated CSV dump of sensor logs. Call repeatedly until `mmm == MMM`.
 
@@ -308,7 +308,7 @@ $DUMPD#001;1\r
 
 Response: `mmm` (page index), `MMM` (max page index), `data` (base64 CSV). Max 8 entries per page.
 
-### ERASE -- Erase Log Data
+## ERASE -- Erase Log Data
 
 | log_type | Target |
 |----------|--------|
@@ -326,9 +326,9 @@ $ERASE#001;3\r
 
 ---
 
-## Argos/Satellite Commands
+# Argos/Satellite Commands
 
-### PASPW -- Write Pass Prediction Data
+## PASPW -- Write Pass Prediction Data
 
 Upload base64-encoded AOP satellite pass prediction data. Updates `ARGOS_AOP_DATE` (ART03).
 
@@ -339,7 +339,7 @@ $PASPW#LEN;<base64_encoded_prepass_data>\r
 
 Verify: `$PARMR#005;ART03\r`
 
-### SATTX -- Manual Argos Transmit
+## SATTX -- Manual Argos Transmit
 
 Trigger a test transmission (async response after TX completes).
 
@@ -350,7 +350,7 @@ $SATTX#01A;1,500,401.630000,4,5\r
 → $O;SATTX#000;\r
 ```
 
-### SATDP -- Satellite Doppler Calibration
+## SATDP -- Satellite Doppler Calibration
 
 Start periodic Doppler TX at `TR_NOM` interval. Runs until device reset.
 
@@ -359,7 +359,7 @@ $SATDP#000;\r
 → $O;SATDP#000;\r
 ```
 
-### SMDDFU -- SMD Satellite DFU
+## SMDDFU -- SMD Satellite DFU
 
 Manage SMD module firmware updates over SPI. Only on `ARGOS_SMD=ON` builds.
 
@@ -379,7 +379,7 @@ $SMDDFU#001;5\r
 
 Response: `status` (0=OK), `dfu_mode` (0/1), `progress` (0-100%), `info` (text).
 
-### SMDTST -- SMD SPI Test
+## SMDTST -- SMD SPI Test
 
 Run full SPI diagnostic against the SMD module.
 
@@ -388,7 +388,7 @@ $SMDTST#000;\r
 → $O;SMDTST#LEN;<test_results_text>\r
 ```
 
-### SMDCD -- SMD Credentials Write
+## SMDCD -- SMD Credentials Write
 
 Write credentials to the SMD module and save to config store.
 
@@ -403,9 +403,9 @@ Updates: `ARGOS_DECID` (IDP12), `ARGOS_HEXID` (IDT06), `ARGOS_SECKEY` (IDP13), `
 
 ---
 
-## Sensor Commands
+# Sensor Commands
 
-### SENSR -- Read Sensor Values
+## SENSR -- Read Sensor Values
 
 Live sensor reading. Bitmask selects sensors.
 
@@ -426,7 +426,7 @@ $SENSR#004;1,10\r
 
 Response fields (15): batt_mv, batt_soc, pressure, temperature, altitude, lat, lon, hdop, num_sv, accel_x, accel_y, accel_z, accel_temp, activity, thermistor_temp.
 
-### SCALW -- Write Sensor Calibration
+## SCALW -- Write Sensor Calibration
 
 Args: `sensor_id` (0-7), `offset`, `value` (float).
 
@@ -446,7 +446,7 @@ $SCALW#00D;1,0,1013.250000\r
 → $O;SCALW#000;\r
 ```
 
-### SCALR -- Read Sensor Calibration
+## SCALR -- Read Sensor Calibration
 
 Args: `sensor_id` (0-7), `offset`.
 
@@ -455,7 +455,7 @@ $SCALR#003;1,0\r
 → $O;SCALR#00A;1013.250000\r
 ```
 
-### PWRON -- Power On/Off Components
+## PWRON -- Power On/Off Components
 
 | Value | Component |
 |-------|-----------|
@@ -470,7 +470,7 @@ $PWRON#001;3\r
 → $O;PWRON#000;\r
 ```
 
-### SWSST -- SWS Calibration Status
+## SWSST -- SWS Calibration Status
 
 Read the Salt Water Switch analog state. Only on builds with `SWS_ADC`.
 
@@ -481,7 +481,7 @@ $SWSST#000;\r
 
 Response fields (9): air, water, threshold, hysteresis, raw_adc, filtered_adc, calibrated, underwater, time_in_state.
 
-### SWSTST -- SWS Test Mode
+## SWSTST -- SWS Test Mode
 
 Start (1) or stop (0) SWS test with LED feedback (Blue=underwater, Yellow=surface).
 
@@ -490,7 +490,7 @@ $SWSTST#001;1\r
 → $O;SWSTST#001;1\r
 ```
 
-### GNSSI -- GNSS Device Info
+## GNSSI -- GNSS Device Info
 
 Query u-blox M10Q hardware ID and firmware version. Powers on GNSS automatically if not cached.
 
@@ -501,7 +501,7 @@ $GNSSI#000;\r
 
 Response: unique_id, sw_version, hw_version.
 
-### GNSSA -- GNSS Almanac Status
+## GNSSA -- GNSS Almanac Status
 
 Check AssistNow Offline almanac file status.
 
@@ -514,9 +514,9 @@ Response: present, file_size, total_records, valid_records, stale.
 
 ---
 
-## LoRa/Bridge Commands
+# LoRa/Bridge Commands
 
-### LORATX -- LoRa Transmission / Bridge Mode
+## LORATX -- LoRa Transmission / Bridge Mode
 
 Manual LoRa TX or USB-to-RAK3172 AT command passthrough. Only on `LORA_RAK3172=ON` builds.
 
@@ -526,7 +526,7 @@ $LORATX#000;\r
 
 In bridge mode, RAK3172 RUI3 AT commands can be sent directly (e.g., `AT+DEVEUI=?`, `AT+JOIN`).
 
-### GNSSBR -- GNSS Bridge Mode
+## GNSSBR -- GNSS Bridge Mode
 
 USB-to-GNSS UART passthrough for u-blox configuration via u-center or manual AssistNow loading.
 
@@ -538,7 +538,7 @@ Reset the device to exit bridge mode.
 
 ---
 
-## Parameter Reference
+# Parameter Reference
 
-For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](10-Parameters.md).
+For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](9-Parameters.md).
 
