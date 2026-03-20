@@ -13,8 +13,8 @@ These parameters identify the device and its Argos credentials.
 | IDP12 | ARGOS_DECID | UINT | 0 | **Argos decimal platform ID.** Assigned by CLS when registering the device on the Argos system. Must match the Argos account. Without a valid ID, transmitted messages will not be processed by the Argos ground segment. |
 | IDT06 | ARGOS_HEXID | HEX | 0 | **Argos hexadecimal platform ID.** The hex representation of the Argos ID, embedded in every transmitted packet header. Set automatically when writing ARGOS_DECID on SMD builds. |
 | IDP11 | PROFILE_NAME | TEXT | "FACTORY" | **Human-readable deployment profile name.** Used to identify which configuration is loaded on the device (e.g., "RSPB_MORTALITY_V1", "TURTLE_UW_V2"). No functional effect, purely organizational. Max 128 characters. |
-| IDP13 | ARGOS_SECKEY | TEXT | "" | **A+ security key** (SMD builds only). 128-bit AES key used for KMAC authentication in A+ protocol. Written via `SMDCD` command along with other credentials. |
-| IDP14 | ARGOS_RADIOCONF | TEXT | "" | **Argos radio configuration** (SMD builds only). TX power and frequency calibration data specific to the SMD module. Written via `SMDCD`. |
+| IDP13 | ARGOS_SECKEY | TEXT | "" | **A+ security key** (SMD builds only). 128-bit AES key used for KMAC authentication in A+ protocol. Set via `PARMW` or `SMDCD`; auto-written to SMD hardware at next TX. |
+| IDP14 | ARGOS_RADIOCONF | TEXT | "" | **Master radio configuration.** TX power and frequency calibration data. Used when adaptive modulation is OFF. When adaptive modulation is ON, per-modulation RCONFs (ARP51/52/53) are used instead. |
 
 **Read-only identity:**
 
