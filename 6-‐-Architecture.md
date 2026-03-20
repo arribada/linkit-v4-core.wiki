@@ -395,6 +395,8 @@ void LPS28DFW::read(double& temperature, double& pressure) {
 
 Global instances: `status_led` (RGB, main), `ext_status_led` (optional single-color). The LED state machine (`core/sm/ledsm.hpp`) controls `status_led` during normal operation.
 
+
+**Reed switch confirmation gesture:** All magnet-triggered actions (enter/exit BLE configuration, power off) require a confirmation gesture: hold magnet for 3s (or 6s for power off), then release and re-engage within 2 seconds. Rapid LED blink indicates the confirmation window (blue=enter config, green=exit config, red=power off). See `GenTracker::react(ReedSwitchEvent)` in `core/sm/gentracker.cpp`.
 ---
 
 ## Logging System
