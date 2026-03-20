@@ -1,4 +1,4 @@
-## Layered Architecture
+# Layered Architecture
 
 ```
 ┌─────────────────────────────────┐
@@ -18,7 +18,7 @@
 └─────────────────────────────────┘
 ```
 
-## Directory Organization
+# Directory Organization
 
 - `core/` — Portable code, no hardware dependencies
   - `core/services/` — Service implementations
@@ -30,7 +30,7 @@
   - `ports/nrf52840/bsp/` — Board support packages
   - `ports/nrf52840/core/hardware/` — Sensor drivers (BMA400, LPS28DFW, M8, etc.)
 
-## Key Design Patterns
+# Key Design Patterns
 
 - **Dependency Inversion**: `core/` defines abstract interfaces, `ports/` provides implementations
 - **RAII**: SensorsPowerGuard for VSENSORS power management
@@ -40,11 +40,11 @@
 
 ---
 
-## Service Framework
+# Service Framework
 
 The Service Framework is the core scheduling and lifecycle engine. All firmware functionality (GNSS, Argos TX, sensors, underwater detection) is implemented as services managed by ServiceManager.
 
-### Service Base Class
+## Service Base Class
 
 Location: `core/services/service.hpp`
 
@@ -79,7 +79,7 @@ Location: `core/services/service.hpp`
 - service_is_battery_level_low() — Check low battery
 - service_reschedule() — Force reschedule
 
-### ServiceManager
+## ServiceManager
 
 Static class managing all services:
 - add(Service&) / remove(Service&)
@@ -88,11 +88,11 @@ Static class managing all services:
 - notify_peer_event(ServiceEvent&) — Distribute events
 - inject_event(ServiceEvent&) — Inject custom events
 
-### Scheduling
+## Scheduling
 
 Services return SCHEDULE_DISABLED (0xFFFFFFFF) to disable automatic scheduling. Otherwise return milliseconds until next execution. Services multiply seconds config values by 1000.
 
-### SensorService
+## SensorService
 
 Location: `core/services/sensor_service.hpp`
 
@@ -121,9 +121,9 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 
 ---
 
-## Services Reference
+# Services Reference
 
-### Core Services
+## Core Services
 
 | Service | File | Purpose | Key Params |
 |---------|------|---------|------------|
@@ -131,7 +131,7 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 | ARGOSRxService | core/services/argos_rx_service.hpp | Receives AOP updates from Argos downlink | ARGOS_RX_EN, ARGOS_RX_MAX_WINDOW, ARGOS_RX_AOP_UPDATE_PERIOD |
 | GPSService | core/services/gps_service.hpp | GNSS acquisition with filtering and dynamic models. Cold start retry, AssistNow, HDOP/HACC filtering | GNSS_EN, GNSS_ACQ_TIMEOUT, GNSS_FIX_MODE, GNSS_DYN_MODEL |
 
-### Sensor Services
+## Sensor Services
 
 | Service | File | Channels | Key Params |
 |---------|------|----------|------------|
@@ -144,7 +144,7 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 | CDTSensorService | core/services/cdt_sensor_service.hpp | 3 (conductivity, depth, temperature) | CDP01-CDP05 |
 | CAMService | core/services/cam_service.hpp | Camera trigger on surfaced/AXL wakeup | CAP01-CAP05 |
 
-### Underwater Detection Services
+## Underwater Detection Services
 
 | Service | File | Source | Description |
 |---------|------|--------|-------------|
@@ -153,7 +153,7 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 | PressureDetectorService | core/services/pressure_detector_service.hpp | PRESSURE_SENSOR (1) | Pressure threshold detection |
 | GNSSDetectorService | core/services/gnss_detector_service.hpp | GNSS (2) / SWS_GNSS (3) | GNSS signal quality detection |
 
-### Utility Services
+## Utility Services
 
 | Service | File | Purpose |
 |---------|------|---------|
@@ -162,11 +162,11 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 
 ---
 
-## Configuration System
+# Configuration System
 
 The configuration system manages 178 typed parameters stored in flash memory. Parameters are accessed by ParamID enum and exposed to pylinkit via 5-character DTE keys.
 
-### ConfigurationStore
+## ConfigurationStore
 
 Location: `core/configuration/config_store.hpp`
 
@@ -189,7 +189,7 @@ configuration_store->write_param(ParamID::GNSS_EN, true);
 configuration_store->save_params();  // Persist to flash
 ```
 
-### BaseType Variant
+## BaseType Variant
 
 Parameters are stored as `std::variant`:
 ```cpp
@@ -203,7 +203,7 @@ using BaseType = std::variant<
 >;
 ```
 
-### Config Version Code
+## Config Version Code
 
 ```cpp
 static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x15;
@@ -211,20 +211,20 @@ static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x15;
 
 When the version code is bumped, existing devices perform a factory reset on next boot to load new defaults. This is necessary when adding new parameters or changing default values.
 
-### Configuration Modes
+## Configuration Modes
 
 The firmware dynamically selects parameter sets based on state:
 - **NORMAL** — Default parameters
 - **LOW_BATTERY** — LB_* parameters (when LB_EN=true and battery below LB_THRESHOLD)
 - **OUT_OF_ZONE** — ZONE_* parameters (when outside geofencing zone)
 
-### ConfigStoreFS
+## ConfigStoreFS
 
 Location: `core/configuration/config_store_fs.hpp`
 
 Flash-backed implementation using LittleFS. Serializes/deserializes BaseType variants to/from binary via operator() overloads (serializer) and switch cases (deserializer). Stores AOP pass prediction data separately.
 
-### Calibration System
+## Calibration System
 
 Location: `core/configuration/calibration.hpp`
 
@@ -242,11 +242,11 @@ DTE interface: SCALW (write calibration) and SCALR (read calibration). The Calib
 
 ---
 
-## DTE Protocol
+# DTE Protocol
 
 The DTE (Data Terminal Equipment) protocol handles communication between the firmware and external tools (pylinkit, LinkIt GUI). It provides parameter read/write, sensor access, log retrieval, and device management.
 
-### Protocol Stack
+## Protocol Stack
 
 ```
 pylinkit / LinkIt GUI (BLE)
@@ -264,7 +264,7 @@ pylinkit / LinkIt GUI (BLE)
     DTE Framing (response)
 ```
 
-### Key Components
+## Key Components
 
 **DTEDecoder** (`core/protocol/dte_protocol.hpp`): Parses incoming DTE messages — extracts command name, payload length, payload. Validates length, decodes arguments based on command prototype (BaseEncoding). For PARMR/PARMW: resolves DTE keys to ParamIDs.
 
@@ -272,7 +272,7 @@ pylinkit / LinkIt GUI (BLE)
 
 **DTEHandler** (`core/protocol/dte_handler.cpp`): Central dispatcher. Calls DTEDecoder::decode(), switches on DTECommand enum, calls the appropriate handler, returns DTEAction for post-command processing (RESET, FACTR, CONFIG_UPDATED, etc.).
 
-### BaseEncoding Types
+## BaseEncoding Types
 
 | Encoding | Wire Format | C++ Type |
 |----------|-------------|----------|
@@ -297,11 +297,11 @@ pylinkit / LinkIt GUI (BLE)
 | KEY_LIST | Comma-separated keys | vector\<ParamID\> |
 | KEY_VALUE_LIST | key=value pairs | vector\<ParamValue\> |
 
-### Argos Encoder/Decoder
+## Argos Encoder/Decoder
 
 For satellite transmission, a separate binary encoder/decoder packs GPS fixes and sensor data into compact Argos packets. DTEEncoder bit-packs GPS fixes into depth-piled payloads, DTEDecoder decodes received satellite data.
 
-### Parameter Map
+## Parameter Map
 
 Location: `core/protocol/dte_params.cpp`
 
@@ -323,11 +323,11 @@ The is_implemented flag uses ENABLE_* macros, so disabled sensors have their key
 
 ---
 
-## Hardware Abstraction Layer
+# Hardware Abstraction Layer
 
 The firmware uses abstract C++ interfaces in `core/hardware/` that are implemented in `ports/nrf52840/core/hardware/`. This allows the core firmware to be portable across different MCUs.
 
-### Sensor Abstraction
+## Sensor Abstraction
 
 Location: `core/hardware/sensor.hpp`
 
@@ -344,7 +344,7 @@ public:
 
 **SensorManager**: Static registry — add(Sensor&, name), find_by_name(name), clear().
 
-### Sensor Implementations
+## Sensor Implementations
 
 | Name | Driver | Bus | File |
 |------|--------|-----|------|
@@ -357,7 +357,7 @@ public:
 | "CDT" | AD5933 + ADS1115 | I2C | ports/nrf52840/core/hardware/ |
 | "THERM" | NTC Thermistor | ADC | ports/nrf52840/core/hardware/ |
 
-### Power Management
+## Power Management
 
 **SensorsPowerGuard (RAII):** Acquires VSENSORS power rail on construction, releases on destruction. Sensor I2C registers are volatile and lost when VSENSORS is powered off — drivers must re-apply configuration in every read() call.
 
@@ -372,14 +372,14 @@ void LPS28DFW::read(double& temperature, double& pressure) {
 
 **PMU (Power Management Unit):** Abstract interface — delay_ms(), hardware_version(), device_identifier().
 
-### Communication Interfaces
+## Communication Interfaces
 
 - **I2C**: NrfI2C::write/read, two buses (ONBOARD_I2C_BUS, EXTERNAL_I2C_BUS)
 - **SPI**: Satellite module communication (SMD A+ protocol), SPI_SATELLITE bus
 - **UART**: UART_GPS for u-blox GPS, debug output via UART or USB CDC
 - **GPIO**: GPIOPins::set/clear/read, acquire_sensors_pwr/release_sensors_pwr, named pins in BSP
 
-### LED Abstraction
+## LED Abstraction
 
 **Single-Color LED** (`core/hardware/led.hpp`): on(), off(), get_state(), flash(period_ms), is_flashing(). Implementations: GPIOLed, NrfLed.
 
@@ -395,11 +395,11 @@ Global instances: `status_led` (RGB, main), `ext_status_led` (optional single-co
 
 ---
 
-## Logging System
+# Logging System
 
 The logging system provides per-service flash-based data logging with CSV-formatted retrieval via the DUMPD command.
 
-### LogEntry Structure
+## LogEntry Structure
 
 Location: `core/logging/messages.hpp`
 
@@ -418,7 +418,7 @@ struct LogEntry {            // 128 bytes total
 };
 ```
 
-### Service-Specific Log Entries
+## Service-Specific Log Entries
 
 Each service defines a packed struct overlaying LogEntry:
 
@@ -433,7 +433,7 @@ Each service defines a packed struct overlaying LogEntry:
 | Battery | BatteryLogEntry | event, voltage |
 | System | SystemStartupLogEntry | cause (BROWNOUT, WATCHDOG, etc.) |
 
-### Logger and LogFormatter
+## Logger and LogFormatter
 
 **Logger** (`core/logging/logger.hpp`): create(), write(void*), read(void*, int), num_entries(), truncate().
 
@@ -441,7 +441,7 @@ Each service defines a packed struct overlaying LogEntry:
 
 **LoggerManager**: Static registry — add/remove, create(), truncate(), find_by_name().
 
-### Log Types
+## Log Types
 
 | Type ID | Name | Description |
 |---------|------|-------------|
@@ -460,18 +460,18 @@ Logs are retrieved via the DUMPD command, which paginates entries and returns ba
 
 ---
 
-## Message & Event System
+# Message & Event System
 
 Services communicate through a typed event system. Events are broadcast by ServiceManager to all registered services.
 
-### ServiceEvent
+## ServiceEvent
 
 Services emit and receive ServiceEvent objects containing:
 - **event_source**: ServiceIdentifier (which service sent the event)
 - **event_type**: Type of event
 - **event_data**: std::variant with event-specific payload
 
-### Event Types
+## Event Types
 
 | Event | Source | Description |
 |-------|--------|-------------|
@@ -482,14 +482,14 @@ Services emit and receive ServiceEvent objects containing:
 | GNSS_ON | GPS | GNSS acquisition started |
 | GNSS_OFF | GPS | GNSS acquisition completed |
 
-### Event Flow
+## Event Flow
 
 1. Service calls service_complete() or directly emits event
 2. ServiceManager::notify_peer_event() broadcasts to all services
 3. Each service's notify_peer_event() checks if event is relevant
 4. Service may trigger its own action in response
 
-### ServiceIdentifier Enum
+## ServiceIdentifier Enum
 
 | Value | Service |
 |-------|---------|
@@ -509,7 +509,7 @@ Services emit and receive ServiceEvent objects containing:
 | DIVE_MODE | Dive mode |
 | MEMORY_MONITOR | Memory monitor |
 
-### Underwater State Notification
+## Underwater State Notification
 
 A special broadcast path exists for underwater state changes:
 ```cpp
