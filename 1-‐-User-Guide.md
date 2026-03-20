@@ -227,7 +227,7 @@ The tracker supports over-the-air firmware updates via BLE:
 4. LED alternates blue/white during update
 5. Tracker reboots automatically on success
 
-See [Programming](3-Programming.md) for details.
+See [Programming](03-Programming.md) for details.
 
 ---
 
@@ -247,8 +247,8 @@ See [Programming](3-Programming.md) for details.
 # Next Steps
 
 - [GUI Parameter Reference](GUI-Parameter-Reference.md) — Full parameter list and deployment scenarios
-- [DTE Commands Reference](6-DTE-Commands.md) — Complete command protocol
-- [Board Variants](5-Boards.md) — Hardware differences between boards
+- [DTE Commands Reference](06-DTE-Commands.md) — Complete command protocol
+- [Board Variants](05-Boards.md) — Hardware differences between boards
 - [LinkIt UW Behavior](11-LinkIt-UW-Behavior.md) — Underwater mode, SWS, Argos TX modes
 - [RSPB Tracker](12-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
-- [Developer Quick Start](2-Developer-Quick-Start.md) — Building firmware from source
+- [Developer Quick Start](02-Developer-Quick-Start.md) — Building firmware from source
