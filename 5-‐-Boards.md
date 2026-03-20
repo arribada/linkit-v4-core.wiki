@@ -1,12 +1,12 @@
 All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7.2.0. They differ in their communication module, power management, and peripherals.
 
-## Hardware Comparison
+# Hardware Comparison
 
 | | **LinkIt V4 KIM** | **LinkIt V4 SMD** | **LinkIt V4 LoRa** | **RSPB** |
 |---|---|---|---|---|
 | **Comm Module** | KIM2 (CLS) | SMD (Arribada) | RAK3172-SiP | SMD (Arribada) |
 | **Comm Interface** | UART | SPI | UART | SPI |
-| **Protocol** | Argos Legacy (AT) | Argos A+ (ou AT) | LoRaWAN 1.0.3 | Argos A+ (ou AT) |
+| **Protocol** | Argos Legacy | Argos A+ | LoRaWAN 1.0.3 | Argos A+ |
 | **Coverage** | Global (satellite) | Global (satellite) | Terrestrial (gateway) | Global (satellite) |
 | **Battery Monitor** | Analog ADC | Analog ADC | Analog ADC | STC3117 fuel gauge |
 | **Power-on** | Reed switch (3s) | Reed switch (3s) | Reed switch (3s) | TPL5111 timer |
@@ -17,24 +17,24 @@ All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7
 | **Build Script** | `build_core.sh` | `build_linkitv4_smd.sh` | `build_linkitv4_lora.sh` | `build_rspb.sh` |
 | **Build Dir** | `build/LINKIT/` | `build/LINKIT_SMD/` | `build/LINKIT_LORA/` | `build/RSPB/` |
 | **CMake Key Flags** | `BOARD=LINKIT` | `BOARD=LINKIT ARGOS_SMD=ON` | `BOARD=LINKIT LORA_RAK3172=ON` | `BOARD=RSPB ARGOS_SMD=ON` |
-| **Hardware Repo** | [kim-only](https://github.com/arribada/linkit-v4-hw/tree/kim-only) | [smd-only](https://github.com/arribada/linkit-v4-hw/tree/smd-only) | [lora-sip-smd](https://github.com/arribada/lora-smd-rak3172sip) | - |
+| **Hardware Repo** | [kim-only](https://github.com/arribada/linkit-v4-hw/tree/kim-only) | [smd-only](https://github.com/arribada/linkit-v4-hw/tree/smd-only) | - | - |
 
 For build and flash instructions, see [Building](https://github.com/arribada/linkit-v4-core/wiki/3-%E2%80%90-Building) and [Programming](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Programming).
 
 ---
 
-## LinkIt V4 KIM
+# LinkIt V4 KIM
 
 The default variant. Uses the CLS KIM2 module for Argos satellite communication over UART.
 
-### Argos Packet Sizes
+## Argos Packet Sizes
 
 | Packet Type | Size |
 |-------------|------|
 | SHORT_PACKET | 12 bytes |
 | LONG_PACKET | 31 bytes |
 
-### Supported Argos Modes
+## Supported Argos Modes
 
 | Mode | Value | Description |
 |------|-------|-------------|
@@ -44,7 +44,7 @@ The default variant. Uses the CLS KIM2 module for Argos satellite communication 
 | DUTY_CYCLE | 3 | TX according to 24-bit duty cycle bitmask |
 | DOPPLER | 4 | Doppler-based location mode |
 
-### KIM-Specific DTE Commands
+## KIM-Specific DTE Commands
 
 The KIM module does not require credentials setup (unlike SMD).
 
@@ -54,15 +54,15 @@ The KIM module does not require credentials setup (unlike SMD).
 | SATDP | Start periodic Doppler TX calibration |
 | PASPW | Write pass prediction (AOP) data |
 
-### Bootloader
+## Bootloader
 
 ```bash
-# Build
+ Build
 cd ports/nrf52840/bootloader/secure_bootloader/linkitv4_v1.0/armgcc
 make mergehex
 ```
 
-### Typical Configuration
+## Typical Configuration
 
 ```
 PARMW,ARP01,2          # ARGOS_MODE = Legacy
@@ -76,11 +76,11 @@ PARMW,AXP01,1          # Accelerometer enabled
 
 ---
 
-## LinkIt V4 SMD
+# LinkIt V4 SMD
 
 Uses the Arribada SMD module for Argos communication via SPI with the modern A+ protocol and built-in security.
 
-### Argos Packet Sizes
+## Argos Packet Sizes
 
 | Packet Type | Size |
 |-------------|------|
@@ -89,7 +89,7 @@ Uses the Arribada SMD module for Argos communication via SPI with the modern A+ 
 
 The SMD module uses shorter long packets than KIM and does not include a CRC field in the sensor packet.
 
-### SMD Protocol (A+)
+## SMD Protocol (A+)
 
 The SMD module uses a framed protocol with:
 - Magic bytes for frame identification
@@ -98,7 +98,7 @@ The SMD module uses a framed protocol with:
 - Built-in security key management (KMAC)
 - Radio configuration commands
 
-### SMD Credentials
+## SMD Credentials
 
 Before the SMD module can transmit, credentials must be loaded:
 
@@ -108,11 +108,11 @@ Before the SMD module can transmit, credentials must be loaded:
 | ARGOS_RADIOCONF | IDP14 | Radio configuration data |
 
 ```bash
-# Via pylinkit
+ Via pylinkit
 pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smdseckey <key> --smdradioconf <conf>
 ```
 
-### SMD-Specific DTE Commands
+## SMD-Specific DTE Commands
 
 | Command | Description |
 |---------|-------------|
@@ -123,7 +123,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smds
 | SMDTST | SMD SPI connectivity test |
 | SMDCD | Write SMD credentials (security key + radio config) |
 
-### SMD vs KIM
+## SMD vs KIM
 
 | Feature | SMD | KIM |
 |---------|-----|-----|
@@ -134,7 +134,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smds
 | DFU support | Yes (SMDDFU) | No |
 | Credentials | Required (SMDCD) | Not required |
 
-### Bootloader
+## Bootloader
 
 Same as KIM (shared `linkitv4_v1.0` BSP):
 ```bash
@@ -142,7 +142,7 @@ cd ports/nrf52840/bootloader/secure_bootloader/linkitv4_v1.0/armgcc
 make mergehex
 ```
 
-### Typical Configuration
+## Typical Configuration
 
 ```
 PARMW,ARP01,2          # ARGOS_MODE = Legacy
@@ -153,7 +153,7 @@ PARMW,UNP01,1          # Underwater detection enabled
 PARMW,UNP10,0          # Detection source = SWS
 PARMW,AXP01,1          # Accelerometer enabled
 
-# Set SMD credentials
+ Set SMD credentials
 PARMW,IDP13,<security_key>
 PARMW,IDP14,<radio_config>
 SMDCD
@@ -161,11 +161,11 @@ SMDCD
 
 ---
 
-## LinkIt V4 LoRa
+# LinkIt V4 LoRa
 
 Replaces the Argos satellite module with a RAK3172-SiP LoRaWAN module (Semtech SX1262) for terrestrial LPWAN communication.
 
-### LoRaWAN Specifications
+## LoRaWAN Specifications
 
 | Feature | Details |
 |---------|---------|
@@ -175,7 +175,7 @@ Replaces the Argos satellite module with a RAK3172-SiP LoRaWAN module (Semtech S
 | **Device Class** | A (default), B, C supported |
 | **Low Power** | Standby (~1.7uA, ~10ms wake) or shutdown (0uA, ~2.5s wake) |
 
-### Packet Types
+## Packet Types
 
 | Type | Content | Max Size |
 |------|---------|----------|
@@ -186,9 +186,9 @@ Replaces the Argos satellite module with a RAK3172-SiP LoRaWAN module (Semtech S
 
 Payload size depends on the data rate (DR). Higher DR = more bandwidth = larger payloads.
 
-### LoRa Parameters
+## LoRa Parameters
 
-#### Network Configuration (OTAA - recommended)
+### Network Configuration (OTAA - recommended)
 
 | Parameter | DTE Key | Default | Description |
 |-----------|---------|---------|-------------|
@@ -197,7 +197,7 @@ Payload size depends on the data rate (DR). Higher DR = more bandwidth = larger 
 | LORA_APPKEY | LRP03 | "" | Application Key - 32 hex chars |
 | LORA_NJM | LRP07 | 1 | Network Join Mode: 0=ABP, 1=OTAA |
 
-#### Network Configuration (ABP)
+### Network Configuration (ABP)
 
 | Parameter | DTE Key | Default | Description |
 |-----------|---------|---------|-------------|
@@ -205,7 +205,7 @@ Payload size depends on the data rate (DR). Higher DR = more bandwidth = larger 
 | LORA_APPSKEY | LRP05 | "" | Application Session Key - 32 hex chars |
 | LORA_NWKSKEY | LRP06 | "" | Network Session Key - 32 hex chars |
 
-#### Radio Configuration
+### Radio Configuration
 
 | Parameter | DTE Key | Default | Description |
 |-----------|---------|---------|-------------|
@@ -218,14 +218,14 @@ Payload size depends on the data rate (DR). Higher DR = more bandwidth = larger 
 | LORA_FPORT | LRP14 | 2 | FPort for uplink (1-223) |
 | LORA_LP_MODE | LRP15 | 1 | Low-power between TX: 0=shutdown, 1=standby |
 
-### LoRa-Specific DTE Commands
+## LoRa-Specific DTE Commands
 
 | Command | Description |
 |---------|-------------|
 | LORATX | Manual LoRa TX (for testing) |
 | GNSSBR | GNSS bridge mode (USB <-> u-blox UART passthrough) |
 
-### Bridge Modes
+## Bridge Modes
 
 **GNSS bridge** — direct communication with the u-blox M10Q for configuration via u-center or AssistNow loading:
 ```
@@ -237,7 +237,7 @@ GNSSBR    # Enter GNSS bridge mode
 LORATX    # Enter LoRa bridge mode (send +++ to exit)
 ```
 
-### LoRa vs Argos
+## LoRa vs Argos
 
 | Feature | LoRa (RAK3172) | Argos (KIM/SMD) |
 |---------|----------------|-----------------|
@@ -250,7 +250,7 @@ LORATX    # Enter LoRa bridge mode (send +++ to exit)
 | Bidirectional | Yes (Class A/B/C) | Limited (RX windows) |
 | Best for | Coastal, urban, farm | Open ocean, remote areas |
 
-### Bootloader
+## Bootloader
 
 Same as KIM/SMD (shared `linkitv4_v1.0` BSP):
 ```bash
@@ -258,10 +258,10 @@ cd ports/nrf52840/bootloader/secure_bootloader/linkitv4_v1.0/armgcc
 make mergehex
 ```
 
-### Typical Configuration
+## Typical Configuration
 
 ```
-# OTAA Configuration
+ OTAA Configuration
 PARMW,LRP02,<appeui_16hex>     # Application EUI
 PARMW,LRP03,<appkey_32hex>     # Application Key
 PARMW,LRP07,1                  # OTAA mode
@@ -269,7 +269,7 @@ PARMW,LRP08,4                  # EU868 band
 PARMW,LRP10,3                  # DR3 (SF9)
 PARMW,LRP15,1                  # Standby low-power mode
 
-# General tracker config
+ General tracker config
 PARMW,GNP01,1                  # GNSS enabled
 PARMW,GNP05,240                # GNSS timeout = 240s
 PARMW,UNP01,1                  # Underwater detection enabled
@@ -278,11 +278,11 @@ PARMW,AXP01,1                  # Accelerometer enabled
 
 ---
 
-## RSPB
+# RSPB
 
 The RSPB (Royal Society for the Protection of Birds) board is designed for bird tracking. It uses the SMD module (like LinkIt V4 SMD) but with a completely different power management approach.
 
-### Key Differences vs LinkIt V4
+## Key Differences vs LinkIt V4
 
 | Feature | RSPB | LinkIt V4 |
 |---------|------|-----------|
@@ -294,7 +294,7 @@ The RSPB (Royal Society for the Protection of Birds) board is designed for bird 
 | Boot logic | Counter modulo filtering | Reed switch gate |
 | LoRa support | No | Yes (with `LORA_RAK3172=ON`) |
 
-### Boot Behavior
+## Boot Behavior
 
 The RSPB uses a TPL5111 external timer for ultra-low-power duty cycling:
 
@@ -307,18 +307,18 @@ The RSPB uses a TPL5111 external timer for ultra-low-power duty cycling:
 
 **Effective duty cycle** = `WAKEUP_PERIOD` x `BOOT_COUNTER_MODULO` (default: 6300s x 2 = **3.5 hours**).
 
-### Pseudo-RTC
+## Pseudo-RTC
 
 The RSPB implements a pseudo-RTC since it may lack a battery-backed RTC:
 - At each boot, `LAST_KNOWN_RTC` (`PWP06`) is advanced by `WAKEUP_PERIOD`
 - This gives an approximate time immediately, before a GNSS fix corrects it
 - The value is persisted to flash
 
-### Shutdown Timer
+## Shutdown Timer
 
 `SHUTDOWN_TIMER` (`PWP01`) controls max awake time per cycle. After this time, the device powers down. Set to 0 to disable (stays awake until task completion).
 
-### RSPB-Specific Parameters
+## RSPB-Specific Parameters
 
 | Parameter | DTE Key | Default | Description |
 |-----------|---------|---------|-------------|
@@ -329,11 +329,11 @@ The RSPB implements a pseudo-RTC since it may lack a battery-backed RTC:
 | SHUTDOWN_NTIME_SAT | PWP05 | 0 | Number of Argos TX before auto-shutdown (0 = disabled) |
 | LAST_KNOWN_RTC | PWP06 | 0 | Persisted RTC for pseudo-RTC chain (read-only) |
 
-### SMD Credentials
+## SMD Credentials
 
 Same as LinkIt V4 SMD — the SMD module requires credentials before it can transmit. See [SMD Credentials](#smd-credentials) above.
 
-### Bootloader
+## Bootloader
 
 The RSPB uses its own bootloader:
 ```bash
@@ -341,7 +341,7 @@ cd ports/nrf52840/bootloader/secure_bootloader/rspbtracker_v1.0/armgcc
 make mergehex
 ```
 
-### Typical Configuration
+## Typical Configuration
 
 ```
 PARMW,ARP01,1          # ARGOS_MODE = Pass Prediction
