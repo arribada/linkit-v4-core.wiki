@@ -33,6 +33,36 @@ For convenience, each board variant has a dedicated build script:
 | `scripts/build_linkitv4_lora.sh` | LinkIt V4 | LoRa | `build/LINKIT_LORA/` |
 | `scripts/build_rspb.sh` | RSPB | SMD | `build/RSPB/` |
 | `scripts/build_unit_tests.sh` | - | - | `tests/build/` |
+| **`scripts/build_with_bootloader.sh`** | **Any** | **Any** | **build/<target>/** |
+
+## Build with Bootloader (merged hex for deployment)
+
+The `build_with_bootloader.sh` script builds the application, the bootloader, and merges everything (app + bootloader + SoftDevice + nrfutil settings) into a single `.hex` file ready to flash.
+
+```bash
+# Build any target with bootloader
+./scripts/build_with_bootloader.sh rspb              # RSPB Release
+./scripts/build_with_bootloader.sh linkit-smd         # LinkIt V4 SMD Release
+./scripts/build_with_bootloader.sh linkit-kim          # LinkIt V4 KIM Release
+./scripts/build_with_bootloader.sh linkit-lora         # LinkIt V4 LoRa Release
+
+# Options
+./scripts/build_with_bootloader.sh rspb --clean       # Clean build first
+./scripts/build_with_bootloader.sh rspb --debug       # Debug mode (DEBUG_LEVEL=4)
+./scripts/build_with_bootloader.sh rspb --no-merge    # App only, skip bootloader
+```
+
+Output files (tagged with git version):
+- `<target>-v4.0.3.hex` — Application only
+- `<target>_merged-v4.0.3.hex` — **App + Bootloader + SoftDevice** (ready to flash)
+- `<target>_dfu-v4.0.3.zip` — OTA DFU package
+
+Flash merged hex:
+```bash
+nrfjprog --recover
+nrfjprog -f nrf52 --program <target>_merged-v4.0.3.hex --sectorerase
+nrfjprog -f nrf52 --reset
+```
 
 # Directory Structure
 
