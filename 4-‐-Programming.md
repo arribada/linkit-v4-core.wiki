@@ -1,6 +1,4 @@
-# 3 - Programming the Device
-
-This page covers how to program the two programmable targets on the LinkIt V4 board:
+his page covers how to program the two programmable targets on the LinkIt V4 board:
 
 | Target | Connector | Probe | Methods |
 |--------|-----------|-------|---------|
@@ -29,14 +27,14 @@ nrfjprog -f nrf52 --reset
 
 | Board | Build Dir | Merged Hex File |
 |-------|-----------|-----------------|
-| KIM | `build/CORE/` | `LinkIt_CORE_board_merged-*.hex` |
-| SMD | `build/LINKIT_SMD/` | `LinkIt_UW_board_merged.hex` |
-| LoRa | `build/LINKIT_LORA/` | `LinkIt_UW_board_merged.hex` |
-| RSPB | `build/RSPB/` | `LinkIt_RSPB_CORE_board_merged-*.hex` |
+| KIM | `build/LINKIT/` | `LinkIt_board_merged-*.hex` |
+| SMD | `build/LINKIT_SMD/` | `LinkIt_board_merged-*.hex` |
+| LoRa | `build/LINKIT_LORA/` | `LinkIt_board_merged-*.hex` |
+| RSPB | `build/RSPB/` | `LinkIt_RSPB_board_merged-*.hex` |
 
 All paths are relative to `ports/nrf52840/`.
 
-> **Note:** The merged hex is only generated if the bootloader has been built first. See [Quick Start - Build the Bootloader](1-Quick-Start.md#4-build-the-bootloader-first-time-only).
+> **Note:** The merged hex is only generated if the bootloader has been built first. See [Developer Quick Start - Build the Bootloader](2-Developer-Quick-Start.md#4-build-the-bootloader-first-time-only).
 
 #### App-Only Flash (Development)
 
@@ -82,10 +80,10 @@ The `.zip` DFU package is generated automatically by the build scripts:
 
 | Board | DFU Package |
 |-------|-------------|
-| KIM | `build/CORE/LinkIt_UW_board_dfu.zip` |
-| SMD | `build/LINKIT_SMD/LinkIt_UW_board_dfu.zip` |
-| LoRa | `build/LINKIT_LORA/LinkIt_UW_board_dfu.zip` |
-| RSPB | `build/RSPB/LinkIt_RSPB_CORE_board_dfu.zip` |
+| KIM | `build/LINKIT/LinkIt_board_dfu-*.zip` |
+| SMD | `build/LINKIT_SMD/LinkIt_board_dfu-*.zip` |
+| LoRa | `build/LINKIT_LORA/LinkIt_board_dfu-*.zip` |
+| RSPB | `build/RSPB/LinkIt_RSPB_board_dfu-*.zip` |
 
 > **Warning:** The firmware update takes several minutes. Do not reset the device or disconnect during the transfer. Ensure the battery is not critically low.
 
@@ -264,7 +262,7 @@ $PARMW#010;GNP01=1    # Write a parameter
 $PWRON#001;3           # Power on satellite module
 ```
 
-See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) for the full protocol specification and command set.
+See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-DTE-commands) for the full protocol specification and command set.
 
 ---
 
@@ -346,7 +344,7 @@ nrfjprog -f nrf52 --reset
 
 ## Next Steps
 
-- [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/4-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
-- [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-DTE%E2%80%90Commands) — Full protocol and command documentation
-- [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-Architecture) — Firmware design and service model
-- [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/7-%E2%80%90-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
+- [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
+- [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-DTE-commands) — Full protocol and command documentation
+- [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/7-%E2%80%90-Architecture) — Firmware design and service model
+- [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/8-%E2%80%90-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
