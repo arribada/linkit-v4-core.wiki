@@ -1,5 +1,3 @@
-# 2 - Developer Quick Start
-
 ## Platform
 
 - **Recommended**: Ubuntu/Debian Linux or WSL2 (Windows Subsystem for Linux)
