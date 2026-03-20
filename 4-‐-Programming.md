@@ -1,4 +1,4 @@
-his page covers how to program the two programmable targets on the LinkIt V4 board:
+This page covers how to program the two programmable targets on the LinkIt V4 board:
 
 | Target | Connector | Probe | Methods |
 |--------|-----------|-------|---------|
@@ -9,13 +9,13 @@ The SMD module is only present on boards built with `ARGOS_SMD=ON` (LinkIt V4 SM
 
 ---
 
-## 1 - Programming the LinkIt Core (nRF52840)
+# 1 - Programming the LinkIt Core (nRF52840)
 
-### 1.1 - Via J-Link Probe (J1)
+## 1.1 - Via J-Link Probe (J1)
 
 Connect a J-Link debug probe to the **J1** TC2030 pogo-pin connector on the board.
 
-#### Merged Hex (Recommended for First Flash)
+### Merged Hex (Recommended for First Flash)
 
 The merged hex contains **bootloader + SoftDevice + application** in a single file:
 
@@ -36,7 +36,7 @@ All paths are relative to `ports/nrf52840/`.
 
 > **Note:** The merged hex is only generated if the bootloader has been built first. See [Developer Quick Start - Build the Bootloader](2-Developer-Quick-Start.md#4-build-the-bootloader-first-time-only).
 
-#### App-Only Flash (Development)
+### App-Only Flash (Development)
 
 When the bootloader and SoftDevice are already on the device, flash only the application for faster iteration:
 
@@ -45,7 +45,7 @@ nrfjprog -f nrf52 --program <app_hex_file> --sectorerase
 nrfjprog -f nrf52 --reset
 ```
 
-#### Flash Without Bootloader (Debug)
+### Flash Without Bootloader (Debug)
 
 For debugging without the bootloader (SoftDevice + application only):
 
@@ -56,11 +56,11 @@ nrfjprog -f nrf52 --program <app_hex_file> --sectorerase
 nrfjprog -f nrf52 --reset
 ```
 
-### 1.2 - Via DFU over BLE (No J-Link Required)
+## 1.2 - Via DFU over BLE (No J-Link Required)
 
 The firmware can be updated over Bluetooth using **pylinkit** (CLI) or the **LinkIt GUI tool**. The bootloader must already be on the device.
 
-#### Prerequisites
+### Prerequisites
 
 The device must be powered on and advertising via BLE. Scan for available devices first:
 
@@ -70,7 +70,7 @@ pylinkit --scan
 
 This will list all nearby LinkIt devices with their BLE addresses (e.g., `xx:xx:xx:xx:xx:xx`).
 
-#### Using pylinkit (CLI)
+### Using pylinkit (CLI)
 
 ```bash
 pylinkit --device xx:xx:xx:xx:xx:xx --fw firmware.zip
@@ -87,17 +87,17 @@ The `.zip` DFU package is generated automatically by the build scripts:
 
 > **Warning:** The firmware update takes several minutes. Do not reset the device or disconnect during the transfer. Ensure the battery is not critically low.
 
-#### Using the LinkIt GUI Tool
+### Using the LinkIt GUI Tool
 
 The graphical interface provides the same firmware update functionality with a visual progress indicator. Select the DFU package (`.zip`) and the target device from the GUI.
 
 ---
 
-## 2 - Programming the SMD Module (Argos/Kineis)
+# 2 - Programming the SMD Module (Argos/Kineis)
 
 The SMD satellite module has its own MCU and firmware. It can be updated independently from the LinkIt Core, either via the **J12** debug connector or via DFU over SPI/UART.
 
-### 2.1 - Via J-Link Probe (J12)
+## 2.1 - Via J-Link Probe (J12)
 
 Connect a J-Link debug probe to the **J12** TC2030 pogo-pin connector (dedicated to the SMD module).
 
@@ -106,46 +106,46 @@ Connect a J-Link debug probe to the **J12** TC2030 pogo-pin connector (dedicated
 Power on the satellite module first:
 
 ```bash
-# Via pylinkit (BLE)
+ Via pylinkit (BLE)
 pylinkit --device xx:xx:xx:xx:xx:xx --pwron satellite
 
-# Via DTE command (serial terminal)
+ Via DTE command (serial terminal)
 $PWRON#001;3
 ```
 
 Once the satellite power rail is active, flash the SMD firmware with the J-Link probe connected to J12:
 
 ```bash
-# Flash SMD firmware via J12
+ Flash SMD firmware via J12
 nrfjprog --program <smd_firmware.hex> --sectorerase
 nrfjprog --reset
 ```
 
 > **Note:** The J12 probe targets the SMD module's MCU, not the nRF52840. Make sure the correct J-Link target is selected.
 
-### 2.2 - Via DFU (No J-Link Required)
+## 2.2 - Via DFU (No J-Link Required)
 
 The SMD firmware can also be updated through the LinkIt Core, which forwards the firmware to the SMD module over SPI or UART. This does not require a J-Link probe.
 
-#### Using pylinkit (CLI)
+### Using pylinkit (CLI)
 
 The device must be powered on and discoverable via BLE (see `pylinkit --scan`).
 
 ```bash
-# DFU via SPI (recommended)
+ DFU via SPI (recommended)
 pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware.bin> --smdfw_mode spi
 
-# DFU via UART
+ DFU via UART
 pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware.bin> --smdfw_mode uart
 ```
 
 The SPI DFU process can take up to 3 minutes. pylinkit will wait for the device to confirm completion.
 
-#### Using the LinkIt GUI Tool
+### Using the LinkIt GUI Tool
 
 The graphical interface supports SMD firmware updates with visual progress tracking. Select the SMD firmware binary and the DFU mode (SPI or UART).
 
-#### Using DTE Commands (Manual)
+### Using DTE Commands (Manual)
 
 For manual control of the SMD DFU process via a serial terminal:
 
@@ -159,11 +159,11 @@ For manual control of the SMD DFU process via a serial terminal:
 
 ---
 
-## 3 - Debug Output (Log)
+# 3 - Debug Output (Log)
 
 The debug output is a **read-only log stream** (trace, warnings, errors). It is separate from the DTE command interface.
 
-### Output Modes
+## Output Modes
 
 The log output interface is configured via `DEBUG_OUTPUT_MODE` (DTE key: `DBP01`):
 
@@ -173,14 +173,14 @@ The log output interface is configured via `DEBUG_OUTPUT_MODE` (DTE key: `DBP01`
 | 1 | USB_CDC | USB connector (virtual serial port) | LinkIt V4 (KIM, SMD, LoRa) |
 | 2 | BLE_NUS | Bluetooth Low Energy Nordic UART Service | - |
 
-### Connecting to Debug Log
+## Connecting to Debug Log
 
 **LinkIt V4** (KIM, SMD, LoRa) — USB CDC (default):
 
 Connect the USB cable and open a serial terminal at **115200 baud, 8N1**:
 ```bash
 minicom -D /dev/ttyACM0 -b 115200
-# or
+ or
 screen /dev/ttyACM0 115200
 ```
 
@@ -197,7 +197,7 @@ Set `DBP01=2` first, then use the nRF Connect app (iOS/Android) or any BLE termi
 pylinkit --device xx:xx:xx:xx:xx:xx --log
 ```
 
-### Debug Levels
+## Debug Levels
 
 Set at **compile time** via `DEBUG_LEVEL` in CMake:
 
@@ -215,36 +215,36 @@ cmake ... -DDEBUG_LEVEL=4 ...
 
 ---
 
-## 4 - DTE Communication (Commands)
+# 4 - DTE Communication (Commands)
 
 The DTE (Data Terminal Equipment) protocol is used for **device configuration and control** (read/write parameters, trigger actions, firmware updates). DTE commands are sent over **BLE** using pylinkit or the LinkIt GUI tool.
 
-### Using pylinkit (CLI)
+## Using pylinkit (CLI)
 
 The device must be powered on and discoverable via BLE:
 
 ```bash
-# Scan for devices
+ Scan for devices
 pylinkit --scan
 
-# Read all parameters to a file
+ Read all parameters to a file
 pylinkit --device xx:xx:xx:xx:xx:xx --parmr params.cfg
 
-# Write parameters from a file
+ Write parameters from a file
 pylinkit --device xx:xx:xx:xx:xx:xx --parmw params.cfg
 
-# Factory reset
+ Factory reset
 pylinkit --device xx:xx:xx:xx:xx:xx --factw
 
-# Software reset
+ Software reset
 pylinkit --device xx:xx:xx:xx:xx:xx --rstbw
 ```
 
-### Using the LinkIt GUI Tool
+## Using the LinkIt GUI Tool
 
 The graphical interface provides the same DTE functionality: parameter read/write, device control, log viewing, and firmware updates.
 
-### DTE Protocol Reference
+## DTE Protocol Reference
 
 DTE commands follow this format:
 
@@ -266,7 +266,7 @@ See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%
 
 ---
 
-## 5 - LED Modes
+# 5 - LED Modes
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
@@ -281,13 +281,13 @@ See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%
 
 ---
 
-## 6 - Power Management
+# 6 - Power Management
 
-### LinkIt V4 (KIM, SMD, LoRa)
+## LinkIt V4 (KIM, SMD, LoRa)
 
 Boot by holding a magnet against the reed switch for ~3 seconds. The device enters deep sleep when idle and wakes on accelerometer activity or scheduled events.
 
-### RSPB
+## RSPB
 
 The RSPB uses a **TPL5111 external timer** for ultra-low-power duty cycling (0 current draw between cycles).
 
@@ -304,15 +304,15 @@ The device runs when `BOOT_COUNTER % BOOT_COUNTER_MODULO == 0`, and powers down 
 
 ---
 
-## 7 - Troubleshooting
+# 7 - Troubleshooting
 
-### Device Not Responding
+## Device Not Responding
 
 1. **Check power**: Reed switch engaged (LinkIt V4) or TPL5111 cycling (RSPB)?
 2. **Check BLE**: `pylinkit --scan` — if the device does not appear, it may be in deep sleep or not powered
 3. **Recover via J-Link**: `nrfjprog --recover` erases and unlocks the chip
 
-### Flash Verification Fails
+## Flash Verification Fails
 
 ```bash
 nrfjprog --recover
@@ -322,19 +322,19 @@ nrfjprog -f nrf52 --reset
 
 `--recover` performs a full erase including UICR and flash protection bits.
 
-### DFU Not Working
+## DFU Not Working
 
 - Ensure the bootloader is on the device (flash a merged hex first via J-Link)
 - Check that the DFU package (`.zip`) matches the board variant
 - Verify the device is discoverable: `pylinkit --scan`
 
-### SMD Module Not Responding
+## SMD Module Not Responding
 
 - Ensure satellite power is on: `pylinkit --device xx:xx:xx:xx:xx:xx --pwron satellite` or `$PWRON#001;3`
 - Run SMD SPI test: `pylinkit --device xx:xx:xx:xx:xx:xx --smdtst` or `$SMDTST#000;`
 - Check SMD firmware version: `pylinkit --device xx:xx:xx:xx:xx:xx --smddfu version` or `$SMDDFU#001;5`
 
-### No Debug Output
+## No Debug Output
 
 - Verify `DEBUG_LEVEL` > 0 at compile time
 - Check `DBP01` matches your interface (1 = USB CDC for LinkIt V4, 0 = UART/J3 for RSPB)
@@ -342,9 +342,9 @@ nrfjprog -f nrf52 --reset
 
 ---
 
-## Next Steps
+# Next Steps
 
 - [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/5-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
 - [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/6-%E2%80%90-DTE-commands) — Full protocol and command documentation
 - [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/7-%E2%80%90-Architecture) — Firmware design and service model
-- [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/8-%E2%80%90-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
+- [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
