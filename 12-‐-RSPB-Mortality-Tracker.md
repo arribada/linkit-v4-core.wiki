@@ -114,7 +114,7 @@ When battery is above `LB_THRESHOLD`:
 | GNSS_ACQ_TIMEOUT | GNP05 | 120s | **90s** | Max time for warm GPS fix |
 | GNSS_DYN_MODEL | GNP11 | 0 (portable) | **6** (airborne) | GPS motion model for birds |
 | GNSS_HACCFILT_THR | GNP21 | 5m | **10m** | Accept fix with this accuracy |
-| NTRY_PER_MESSAGE | ARP19 | 6 | **3** | TX repetitions per message |
+| NTRY_PER_MESSAGE | ARP19 | 6 | **3** | Burst repetitions per data (same packet repeated N times) |
 | ARGOS_RX_EN | ARP32 | 1 (on) | **0** | Satellite downlink (disabled to save power) |
 
 ## Mode 2: Low Battery
