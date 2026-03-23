@@ -96,17 +96,19 @@ When battery is above `LB_THRESHOLD`:
 **What happens:**
 1. GNSS module powers on, acquires one satellite fix (position)
 2. With `GNSS_SESSION_SINGLE_FIX=1`, GNSS stops after the first fix (saves power)
-3. The tracker sends `SHUTDOWN_NTIME_SAT` satellite messages (default: 3)
-4. Each message contains GPS position + sensor data
-5. Messages are spaced by `TR_NOM` interval (default: 60 seconds)
-6. After the last message, the device powers down
+3. The tracker sends `SHUTDOWN_NTIME_SAT` satellite transmissions (default: 5)
+4. Each transmission contains GPS position + sensor data
+5. Transmissions are spaced by `TR_NOM` interval (default: 60 seconds)
+6. After the last transmission, the device powers down
+
+**`NTIME_SAT` vs `NTRY_PER_MESSAGE`:** Both count **radio transmissions**. `NTIME_SAT` is the total TX budget per session. `NTRY_PER_MESSAGE` controls how many times the **same data** is repeated (burst) to increase reception probability. Example: `NTIME_SAT=5, NTRY=2` → data A sent 2x, then data A sent 2x again (new TR_NOM interval), then data A sent 1x → shutdown after 5 total TX.
 
 **Parameters controlling Normal mode:**
 
 | Parameter | DTE Key | Default | RSPB | Description |
 |-----------|---------|---------|------|-------------|
 | GNSS_SESSION_SINGLE_FIX | GNP30 | 0 (off) | **1** | Stop GNSS after first fix |
-| SHUTDOWN_NTIME_SAT | PWP05 | 0 (off) | **3** | Number of TX before powerdown |
+| SHUTDOWN_NTIME_SAT | PWP05 | 0 (off) | **5** | Total satellite TX before powerdown (includes NTRY repetitions) |
 | TR_NOM | ARP05 | 60s | 60s | Interval between TX messages |
 | GNSS_COLD_ACQ_TIMEOUT | GNP09 | 530s | **180s** | Max time for cold GPS fix |
 | GNSS_ACQ_TIMEOUT | GNP05 | 120s | **90s** | Max time for warm GPS fix |
