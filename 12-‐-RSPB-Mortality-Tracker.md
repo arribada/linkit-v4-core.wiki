@@ -602,6 +602,68 @@ To read all parameters at once:
 $PARMR#000;\r
 ```
 
+## Pre-Deployment Sensor Calibration
+
+Perform these steps **before** attaching the tracker to the bird. Device must be in Configuration mode (BLE connected).
+
+### Step 1: Power on sensors
+
+```
+$PWRON#001;2\r
+```
+
+### Step 2: Accelerometer auto-calibrate
+
+Place device **flat on a level surface**, then:
+
+```
+$SCALW#005;0,3,0\r         # Auto-calibrate (measures 200 samples, ~3 seconds)
+```
+
+Verify:
+
+```
+$SCALR#003;0,1\r            # X calibrated → should be ~0.00g
+$SCALR#003;0,2\r            # Y calibrated → should be ~0.00g
+$SCALR#003;0,3\r            # Z calibrated → should be ~1.00g
+$SCALW#005;0,6,0\r          # Save to flash
+```
+
+**Pass criteria:** X ≈ 0.00g, Y ≈ 0.00g, Z ≈ 1.00g (±0.05g)
+
+### Step 3: Pressure sea level
+
+Look up current sea level pressure from a nearby weather station (hPa):
+
+```
+$SCALW#00D;1,0,1013.250000\r    # Set sea level pressure
+$SCALR#003;1,0\r                 # Verify → 1013.250000
+```
+
+### Step 4: Thermistor calibrate
+
+Place device at a **known temperature** (e.g., next to a reference thermometer showing 23.5°C):
+
+```
+$SCALW#009;7,1,23.5\r       # Calibrate at 23.5°C (firmware measures 10 samples)
+$SCALR#003;7,0\r             # Read offset → e.g., -1.2 (sensor was reading 1.2° too high)
+```
+
+**Pass criteria:** `$SENSR#002;16,1\r` → thermistor_temp ≈ reference temp (±0.5°C)
+
+### Step 5: Final verification
+
+```
+$SENSR#004;255,10\r
+```
+
+Check in response:
+- Battery: 3200-4200 mV, SOC 0-100%
+- Pressure: ~1013 hPa
+- Accel: X≈0, Y≈0, Z≈1
+- Thermistor: ≈ reference temperature
+- sensor_status (field 19): bits 0-4 set (≥ 0x1F)
+
 
 ---
 
