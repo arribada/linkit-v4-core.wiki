@@ -88,6 +88,7 @@ The RGB LED provides visual feedback on the tracker state:
 | Solid | White | Magnet detected (any state) |
 | Flashing | Green | PreOperational — battery OK |
 | Flashing | Yellow | PreOperational — battery low |
+| Flash (300ms) | Yellow | Boot modulo skip — device alive but not its turn (RSPB) |
 | Flashing | Red | Error / PreOperational error |
 | Solid | Blue | Configuration mode — waiting for BLE connection |
 | Flashing | Blue | Configuration mode — BLE not connected |
@@ -96,7 +97,10 @@ The RGB LED provides visual feedback on the tracker state:
 | Solid (3s) | Red | GPS acquisition failed (no fix) |
 | Solid | Magenta | Argos satellite transmission in progress |
 | Solid | Yellow | Battery critical |
-| Alternating | Blue/White | DFU firmware update in progress |
+| Alternating | Blue/White | OTA firmware upload in progress (BLE transfer) |
+| Solid (1.5s) | Green | OTA upload CRC verified — resetting to apply |
+| Flashing | Red | OTA upload CRC failed |
+| Flashing fast (3s) | Green | Firmware update applied successfully (after reboot) |
 
 > **LED Mode:** LEDs can be configured to be always on (`ALWAYS`), active for the first 24 hours only (`HRS_24`), or off (`OFF`) via the `LED_MODE` parameter. This saves battery on long deployments.
 
