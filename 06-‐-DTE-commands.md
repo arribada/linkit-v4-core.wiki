@@ -505,6 +505,38 @@ $SCALW#00D;1,0,1013.250000\r
 → $O;SCALW#000;\r
 ```
 
+### Calibration Offset Reference
+
+**AXL (sensor_id=0):**
+
+| Offset | SCALW (write) | SCALR (read) |
+|--------|---------------|--------------|
+| 0 | Set X offset (g) | — |
+| 1 | Set Y offset (g) | Read calibrated X (g) |
+| 2 | Set Z offset (g) | Read calibrated Y (g) |
+| 3 | Auto-calibrate (value ignored, measures 200 samples) | Read calibrated Z (g) |
+| 5 | — | Read saved X offset (g) |
+| 6 | Save offsets to flash (value ignored) | Read saved Y offset (g) |
+| 7 | — | Read saved Z offset (g) |
+
+Auto-calibrate (offset=3): device must be on a flat, level surface. Firmware measures 200 samples, computes average X/Y/Z, and stores as offsets. Z targets 1.0g at rest.
+
+**PRS (sensor_id=1):**
+
+| Offset | SCALW (write) | SCALR (read) |
+|--------|---------------|--------------|
+| 0 | Sea level pressure in hPa (default 1013.25) | Current sea level pressure (hPa) |
+| 1 | Temperature offset in °C (default 0.0) | Current temperature offset (°C) |
+
+**THERMISTOR (sensor_id=7):**
+
+| Offset | SCALW (write) | SCALR (read) |
+|--------|---------------|--------------|
+| 0 | Reset calibration (value ignored) | Current calibration offset (°C) |
+| 1 | Calibrate at known temperature in **°C** (firmware measures 10 samples, computes offset) | Current live temperature (°C) |
+
+Example: thermistor reads 22.3°C but the reference thermometer shows 24.0°C. Send `$SCALW#009;7,1,24.0\r` → firmware computes offset = +1.7°C and saves.
+
 ## SCALR -- Read Sensor Calibration
 
 Args: `sensor_id` (0-7), `offset`.
@@ -513,6 +545,8 @@ Args: `sensor_id` (0-7), `offset`.
 $SCALR#003;1,0\r
 → $O;SCALR#00A;1013.250000\r
 ```
+
+If a sensor or offset is not implemented, SCALR returns `0.0` (not an error).
 
 ## PWRON -- Power On/Off Components
 
