@@ -529,12 +529,29 @@ The service writes a `MortalityLogEntry` to `mortality.log` on each evaluation, 
 2. **Runtime**: `MORTALITY_ENABLE=false` (default) → service disabled, zero impact
 3. **Duty cycle**: `MORTALITY_DUTY_CYCLE_MODULO=0` (default) → never touches duty cycle
 
-**RSPB Compact Sensor Packet (133/192 bits):**
+**RSPB Satellite Messages:**
+
+Three dedicated RSPB packet types (see [Satellite Message Format](10-Satellite-Message-Format.md) for full decoding):
+
+| Type | Name | Modulation | Bits | When Used |
+|------|------|-----------|------|-----------|
+| 4 (`100`) | RSPB Long | LDA2 | 136 | Normal mode with GPS fix |
+| 5 (`101`) | RSPB Short | LDK | 122 | Normal mode, compact (configurable via RSP01) |
+| 6 (`110`) | RSPB Doppler | VLDA4 | 24 | Low battery / no GPS — bird status only |
+
+**RSPB Long/Short (with GPS):**
 ```
-[Time 16b][GPS 51b][Battery 8b][Pressure 29b][Thermistor 14b][Activity 8b][Mortality% 7b]
+[Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 15-29b][Thermistor 14b][Activity 8b][Mortality% 7b]
 ```
-Mortality confidence (7 bits, 0-100%) is **always transmitted** when the sensor is enabled,
-regardless of status — this allows satellite operators to observe the confidence trend.
+
+**RSPB Doppler (no GPS):**
+```
+[Type 3b = 110][Battery SOC 7b][Activity 7b][Mortality% 7b] = 24 bits
+```
+
+Mortality confidence (7 bits, 0-100%) is **always transmitted** in all three packet types when the sensor is enabled, regardless of status — this allows satellite operators to observe the confidence trend.
+
+**Note on Low Battery Doppler:** Without GPS, the mortality algorithm can only use activity + temperature (max ~70% confidence). The RSPB Doppler still sends the current confidence and activity so operators can see the bird's status remotely.
 
 Note: AXL X/Y/Z axes and AXL temperature are dropped for RSPB (useless for birds). Only the activity score (8 bits) is kept.
 
