@@ -633,5 +633,5 @@ Reset the device to exit bridge mode.
 
 # Parameter Reference
 
-For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](09-Parameters.md).
+For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](https://github.com/arribada/linkit-v4-core/wiki/09-%E2%80%90-Parameters).
 
