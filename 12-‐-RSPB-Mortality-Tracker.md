@@ -408,6 +408,22 @@ $O;STATR#010;SYT01=1708451100\r
 | LED_MODE | LDP01 | ENUM | 0-3 | 1 | **0** | Status LED. 0=OFF, 1=24h mode. Disabled on birds (invisible + wastes energy). |
 | EXT_LED_MODE | LDP02 | ENUM | 0-3 | 3 | **0** | External LED. 0=OFF. Disabled on birds. |
 
+### RSPB LED Behavior (independent of LED_MODE, always active)
+
+These LED patterns fire regardless of the `LED_MODE` setting — they are critical feedback signals:
+
+| Moment | LED Pattern | Color | Duration | Description |
+|--------|-------------|-------|----------|-------------|
+| Boot modulo skip | Flash | Yellow | 300ms | Device alive but not its turn to run. Powers off after. |
+| Boot active cycle | Solid | White | ~1s | Normal boot, proceeding to operational cycle |
+| Post-OTA reboot | Flashing fast | Green | 3s | Firmware update applied successfully after reboot |
+| OTA BLE transfer | Alternating | Blue/White | During transfer | Firmware upload via BLE in progress |
+| OTA CRC verified | Solid | Green | 1.5s | Upload OK, device will reset to apply firmware |
+| OTA CRC failed | Flashing | Red | Until next state | Upload corrupted, transfer aborted |
+| Battery critical | Solid | Yellow | Until powerdown | SOC below critical threshold, immediate powerdown |
+
+> **Note:** For deployed RSPB trackers, `LED_MODE=0` (OFF) is recommended to save battery and avoid disturbing the bird. The LED patterns above are brief (<3s) and only occur during boot or OTA — no LED activity during normal GPS/TX cycles.
+
 ## Mortality Detection
 
 Requires `ENABLE_MORTALITY_SENSOR=1` (auto-enabled on RSPB). Combines AXL activity, body temperature, and GPS stationarity to compute a mortality confidence percentage (0-100%).
