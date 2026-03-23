@@ -74,7 +74,8 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [SATDP](#satdp----satellite-doppler-calibration) | Start periodic Doppler TX calibration |
 | [SMDDFU](#smddfu----smd-satellite-dfu) | SMD module firmware update |
 | [SMDTST](#smdtst----smd-spi-test) | SMD SPI connectivity test |
-| [SMDCD](#smdcd----smd-credentials-write) | Write SMD credentials |
+| [SMDCD](#smdcd----smd-credentials-write) | Write SMD credentials to config store |
+| [SATVF](#smdvf----smd-credentials-verify) | Verify SMD credentials (read-back from hardware) |
 | **Sensor Commands** | |
 | [SENSR](#sensr----read-sensor-values) | Read live sensor values |
 | [SCALW](#scalw----write-sensor-calibration) | Write sensor calibration |
@@ -405,30 +406,84 @@ Updates: `ARGOS_DECID` (IDP12), `ARGOS_HEXID` (IDT06), `ARGOS_SECKEY` (IDP13), `
 
 **Note:** When `ARGOS_ADAPTIVE_MODULATION` (ARP54) is enabled, the master RCONF (IDP14) is ignored at runtime. Instead, per-modulation RCONFs (ARP51/52/53) are used. Configure these via `PARMW`.
 
+## SATVF -- Satellite Credentials Verify
+
+Read credentials back from the satellite module hardware (SMD or KIM2) and compare with config store values. Works on both SMD and KIM2 modules. Does NOT write anything.
+
+```
+$SATVF#000;\r
+→ $O;SATVF#LEN;id,addr,seckey,radioconf,match\r
+```
+
+Response fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| id | uint | DEC_ID read from satellite module hardware |
+| addr | uint | ADDRESS read from satellite module hardware |
+| seckey | text | Security key read from satellite module hardware (hex) |
+| radioconf | text | Radio config read from satellite module hardware (hex) |
+| match | uint | 1 = hardware matches config store, 0 = mismatch |
+
+If `match=0`, credentials will be synced to hardware automatically at the next TX (dirty flag mechanism).
+
 ---
 
 # Sensor Commands
 
 ## SENSR -- Read Sensor Values
 
-Live sensor reading. Bitmask selects sensors.
+Live sensor reading. Bitmask selects which sensors to read.
 
-| Bit | Value | Sensor |
-|-----|-------|--------|
-| 0 | 1 | Battery (voltage + SOC) |
-| 1 | 2 | Pressure (pressure, temperature, altitude) |
-| 2 | 4 | GNSS (lat, lon, HDOP, satellites) |
-| 3 | 8 | Accelerometer (X, Y, Z, temperature, activity) |
-| 4 | 16 | Thermistor (temperature) |
+Args: `sensors_bitmask` (UINT), `timeout_s` (UINT, reserved for future GNSS acquisition).
 
-Use 31 for all sensors.
+| Bit | Value | Sensor | Fields |
+|-----|-------|--------|--------|
+| 0 | 0x01 | Battery | voltage (mV), SOC (%) |
+| 1 | 0x02 | Pressure | pressure (bar), temperature (°C), altitude (m) |
+| 2 | 0x04 | GNSS | lat, lon, HDOP, num_sv (cached last fix) |
+| 3 | 0x08 | Accelerometer | X, Y, Z (g), temperature (°C), activity (0-255) |
+| 4 | 0x10 | Thermistor | temperature (°C) |
+| 5 | 0x20 | Sea Temperature | temperature (°C) |
+| 6 | 0x40 | ALS (Light) | lux |
+| 7 | 0x80 | pH | pH value |
+
+Use `255` (0xFF) for all sensors.
 
 ```
-$SENSR#004;1,10\r
-→ $O;SENSR#LEN;3700,80,0.0,0.0,0.0,0.0,0.0,99.9,0,0.0,0.0,0.0,0.0,0\r
+$SENSR#004;255,10\r
+→ $O;SENSR#LEN;3700,80,1.013,22.5,45.2,48.8566,-2.3522,1.2,8,0.01,-0.02,0.98,23.1,42,36.5,0.0,0.0,0.0,31\r
 ```
 
-Response fields (15): batt_mv, batt_soc, pressure, temperature, altitude, lat, lon, hdop, num_sv, accel_x, accel_y, accel_z, accel_temp, activity, thermistor_temp.
+Response fields (19 total):
+
+| # | Field | Type | Unit | Description |
+|---|-------|------|------|-------------|
+| 1 | batt_mv | UINT | mV | Battery voltage |
+| 2 | batt_soc | UINT | % | Battery state of charge |
+| 3 | pressure | FLOAT | bar | Barometric pressure |
+| 4 | temperature | FLOAT | °C | Pressure sensor temperature |
+| 5 | altitude | FLOAT | m | Barometric altitude |
+| 6 | lat | FLOAT | ° | Latitude (cached GPS) |
+| 7 | lon | FLOAT | ° | Longitude (cached GPS) |
+| 8 | hdop | FLOAT | - | Horizontal DOP (99.9 = no fix) |
+| 9 | num_sv | UINT | - | Number of satellites |
+| 10 | accel_x | FLOAT | g | Accelerometer X axis |
+| 11 | accel_y | FLOAT | g | Accelerometer Y axis |
+| 12 | accel_z | FLOAT | g | Accelerometer Z axis |
+| 13 | accel_temp | FLOAT | °C | Accelerometer temperature |
+| 14 | activity | UINT | 0-255 | BMA400 activity score |
+| 15 | thermistor_temp | FLOAT | °C | Thermistor body temperature |
+| 16 | sea_temp | FLOAT | °C | Sea temperature (RTD/TSYS01) |
+| 17 | als_lux | FLOAT | lux | Ambient light |
+| 18 | ph | FLOAT | - | pH value |
+| 19 | sensor_status | UINT | bitmask | Status: bit set = sensor OK |
+
+**sensor_status bitmask:** Each bit corresponds to the same sensor as the request bitmask. A bit is set (1) if the sensor was read successfully, clear (0) if it failed (not compiled, not enabled, or hardware error).
+
+Example: requested `0xFF` (all), got `sensor_status=0x1F` (31) → bits 0-4 set = battery, pressure, GNSS, accel, thermistor OK. Bits 5-7 clear = sea temp, ALS, pH not available (not compiled in this build).
+
+**Backward compatibility:** The first 15 fields are identical to the previous format. Fields 16-19 are appended. Old parsers that only read 15 fields will continue to work.
 
 ## SCALW -- Write Sensor Calibration
 
