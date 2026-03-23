@@ -18,7 +18,7 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 | 3 | `011` | [Doppler](#14---doppler-packet-no-gnss) | VLDA4 | 24 | No GPS, battery only |
 | 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 136 | RSPB: GPS + all sensors + mortality |
 | 5 | `101` | [RSPB Short](#16---rspb-short-packet) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
-| 6 | `110` | [Doppler Mortality](#17---doppler-mortality-packet) | VLDA4 | 18 | RSPB: battery + mortality confidence |
+| 6 | `110` | [RSPB Doppler](#17---rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
 | 7 | `111` | *(reserved)* | - | - | Future use |
 
 **Modulation sizes:** VLDA4 = 24 bits (3 bytes), LDK = 128 bits (16 bytes), LDA2 = 192 bits (24 bytes).
@@ -525,20 +525,48 @@ def decode_rspb_packet(data: bytes, is_short: bool = False):
 
 ---
 
-## 1.7 - Doppler Mortality Packet (RSPB)
+## 1.7 - RSPB Doppler Packet
 
-**Type ID: 6 (`110`). 18 bits / 3 bytes (VLDA4).** Doppler packet with mortality confidence added. Used in RSPB builds when mortality detection is enabled and no GPS fix is available.
+**Type ID: 6 (`110`). 24 bits / 3 bytes (VLDA4).** RSPB-specific Doppler packet with bird status data. Used when mortality detection is enabled and no GPS fix is available (low battery mode, Doppler-only mode).
+
+Contains enough information to know: is the battery OK, is the bird moving, is it likely dead — even without GPS position.
 
 ### Bit Layout
 
-| Bit Offset | Width | Field | Encoding |
-|------------|-------|-------|----------|
-| 0 | 3 | Header | `0b110` (type 6) |
-| 3 | 7 | Battery voltage | `(voltage_mV - 2700) / 20` |
-| 10 | 1 | Low battery | 1 = battery below threshold |
-| 11 | 7 | Mortality confidence | Raw 0-100 (%) |
+| Bit Offset | Width | Field | Encoding | Decode |
+|------------|-------|-------|----------|--------|
+| 0 | 3 | Header | `0b110` (type 6) | RSPB Doppler |
+| 3 | 7 | Battery SOC | Raw percentage (0-100) | `raw` % |
+| 10 | 7 | Activity | `activity_score / 2` (0-127) | `raw * 2` (0-254) |
+| 17 | 7 | Mortality confidence | Raw percentage (0-100) | `raw` % |
 
-**Total: 18 bits.** Fits in VLDA4 (24 bits max) with 6 bits spare.
+**Total: 24 bits.** Fills VLDA4 exactly.
+
+**vs Standard Doppler (Type 3):** Standard sends battery voltage (7b) + low battery flag (1b) + 8 bits unused. RSPB Doppler replaces this with SOC% + activity + mortality — complete bird status in 3 bytes.
+
+**When used:**
+- RSPB Low Battery mode (`LB_GNSS_EN=0`)
+- RSPB Doppler-only mode (`ARGOS_MODE=DOPPLER`)
+- RSPB Surfacing Burst before GPS fix (if applicable)
+
+**Mortality without GPS:** In low battery mode, the mortality algorithm runs with activity + temperature only (no GPS stationarity). Confidence can reach ~70% max without GPS data. See [Mortality Detection](12-RSPB-Mortality-Tracker.md#mortality-detection) for scoring details.
+
+### Decoding Example (Python)
+
+```python
+def decode_rspb_doppler(data: bytes):
+    bits = int.from_bytes(data, 'big')
+    header     = (bits >> 21) & 0x07   # Should be 0b110 (6)
+    battery    = (bits >> 14) & 0x7F   # SOC 0-100%
+    activity   = (bits >> 7)  & 0x7F   # 0-127, multiply by 2 for 0-254
+    mortality  = bits & 0x7F           # 0-100%
+    return {
+        'type': header,
+        'battery_soc_pct': battery,
+        'activity': activity * 2,
+        'mortality_pct': mortality,
+    }
+```
 
 ---
 
@@ -744,6 +772,8 @@ The receiver sees a mix of 3-byte Doppler packets and 12+ byte GNSS packets from
 | AXL activity | 8 | Raw | `raw` | 0-255 |
 | Mortality | 7 | Raw percentage | `raw` % | 0-100 |
 | Battery voltage | 7 | `(mV - 2700) / 20` | `raw * 20 + 2700` mV | 2700-5240 mV |
+| Battery SOC (RSPB Doppler) | 7 | Raw percentage | `raw` % | 0-100 |
+| Activity (RSPB Doppler) | 7 | `activity / 2` | `raw * 2` | 0-254 |
 
 ---
 
