@@ -349,9 +349,9 @@ Two modes are supported:
 
 Uses the radioconf already saved in the device config (`ARP51`=LDK, `ARP52`=LDA2, `ARP53`=VLDA4).
 
+```
 SATTX,<modulation>,<size>[,<tcxo>]
-
-
+```
 
 | Arg | Type | Description |
 |-----|------|-------------|
@@ -360,18 +360,18 @@ SATTX,<modulation>,<size>[,<tcxo>]
 | tcxo | UINT | TCXO warmup time in seconds (optional, default 0) |
 
 Example:
-$SATTX#003;1,10\r          # LDA2, 10 bytes, stored radioconf
-$SATTX#005;0,16,5\r         # LDK, 16 bytes, TCXO warmup 5s
-
-
+```
+$SATTX#004;1,10\r          # LDA2, 10 bytes, stored radioconf
+$SATTX#006;0,16,5\r        # LDK, 16 bytes, TCXO warmup 5s
+```
 
 ### Mode 2: Custom Radio Configuration
 
 Pass a radioconf hex string directly (same format as `ARP51`/`ARP52`/`ARP53`).
 
+```
 SATTX,<modulation>,<radioconf>,<size>[,<tcxo>]
-
-
+```
 
 | Arg | Type | Description |
 |-----|------|-------------|
@@ -382,14 +382,13 @@ SATTX,<modulation>,<radioconf>,<size>[,<tcxo>]
 
 Example:
 ```
-$SATTX#028;1,0123456789ABCDEF0123456789ABCDEF,10\r
-$SATTX#02C;2,FEDCBA9876543210FEDCBA9876543210,20,3\r
+$SATTX#025;1,0123456789ABCDEF0123456789ABCDEF,10\r
+$SATTX#027;2,FEDCBA9876543210FEDCBA9876543210,20,3\r
 ```
-
 
 ### Mode Detection
 
-The firmware auto-detects the mode: if the second argument is a string, it is treated as a custom radioconf. If it is an integer, it is treated as the packet size (stored radioconf mode).
+The firmware auto-detects the mode by the length of the second argument: if it is longer than 2 characters it is treated as a custom radioconf string, otherwise it is parsed as the packet size (stored radioconf mode).
 
 ### Packet Size Validation
 
@@ -405,11 +404,11 @@ Size must be between 1 and the maximum for the selected modulation.
 
 | Condition | Error Code |
 |-----------|------------|
-| Missing arguments (< 2) | 3 (MISSING_ARGUMENT) |
-| Invalid modulation (> 2) | 2 (INCORRECT_DATA) |
-| Size = 0 or exceeds max | 2 (INCORRECT_DATA) |
-| Empty radioconf (stored not configured, or custom empty) | 2 (INCORRECT_DATA) |
-| No satellite device available | 2 (INCORRECT_DATA) |
+| Missing arguments (< 2) | 8 (MISSING_ARGUMENT) |
+| Invalid modulation (> 2) | 5 (INCORRECT_DATA) |
+| Size = 0 or exceeds max | 5 (INCORRECT_DATA) |
+| Empty radioconf (stored not configured, or custom empty) | 5 (INCORRECT_DATA) |
+| No satellite device available | 5 (INCORRECT_DATA) |
 
 ### Response
 ```
