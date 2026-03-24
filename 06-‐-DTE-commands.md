@@ -341,16 +341,80 @@ $PASPW#LEN;<base64_encoded_prepass_data>\r
 Verify: `$PARMR#005;ART03\r`
 
 ## SATTX -- Manual Argos Transmit
+Trigger a test satellite transmission. The response is asynchronous (sent after TX completes via KineisEventTxComplete).
 
-Trigger a test transmission (async response after TX completes).
+Two modes are supported:
 
-Args: `modulation` (0=LDK, 1=LDA2, 2=VLDA4), `power` (mW), `freq` (MHz), `size` (bytes), `tcxo_warmup` (seconds, optional).
+### Mode 1: Stored Radio Configuration
 
+Uses the radioconf already saved in the device config (`ARP51`=LDK, `ARP52`=LDA2, `ARP53`=VLDA4).
+
+SATTX,<modulation>,<size>[,<tcxo>]
+
+
+
+| Arg | Type | Description |
+|-----|------|-------------|
+| modulation | UINT | 0=LDK, 1=LDA2, 2=VLDA4 |
+| size | UINT | Payload size in bytes |
+| tcxo | UINT | TCXO warmup time in seconds (optional, default 0) |
+
+Example:
+$SATTX#003;1,10\r          # LDA2, 10 bytes, stored radioconf
+$SATTX#005;0,16,5\r         # LDK, 16 bytes, TCXO warmup 5s
+
+
+
+### Mode 2: Custom Radio Configuration
+
+Pass a radioconf hex string directly (same format as `ARP51`/`ARP52`/`ARP53`).
+
+SATTX,<modulation>,<radioconf>,<size>[,<tcxo>]
+
+
+
+| Arg | Type | Description |
+|-----|------|-------------|
+| modulation | UINT | 0=LDK, 1=LDA2, 2=VLDA4 |
+| radioconf | TEXT | 32-character hex radioconf string |
+| size | UINT | Payload size in bytes |
+| tcxo | UINT | TCXO warmup time in seconds (optional, default 0) |
+
+Example:
 ```
-$SATTX#01A;1,500,401.630000,4,5\r
-→ $O;SATTX#000;\r
+$SATTX#028;1,0123456789ABCDEF0123456789ABCDEF,10\r
+$SATTX#02C;2,FEDCBA9876543210FEDCBA9876543210,20,3\r
 ```
 
+
+### Mode Detection
+
+The firmware auto-detects the mode: if the second argument is a string, it is treated as a custom radioconf. If it is an integer, it is treated as the packet size (stored radioconf mode).
+
+### Packet Size Validation
+
+| Modulation | ID | Max Size |
+|------------|----|----------|
+| LDK | 0 | 16 bytes (128 bits) |
+| LDA2 | 1 | 28 bytes (224 bits) |
+| VLDA4 | 2 | 28 bytes (224 bits) |
+
+Size must be between 1 and the maximum for the selected modulation.
+
+### Errors
+
+| Condition | Error Code |
+|-----------|------------|
+| Missing arguments (< 2) | 3 (MISSING_ARGUMENT) |
+| Invalid modulation (> 2) | 2 (INCORRECT_DATA) |
+| Size = 0 or exceeds max | 2 (INCORRECT_DATA) |
+| Empty radioconf (stored not configured, or custom empty) | 2 (INCORRECT_DATA) |
+| No satellite device available | 2 (INCORRECT_DATA) |
+
+### Response
+```
+$O;SATTX#000;\r
+```
 ## SATDP -- Satellite Doppler Calibration
 
 Start periodic Doppler TX at `TR_NOM` interval. Runs until device reset.
