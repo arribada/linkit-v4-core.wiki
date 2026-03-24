@@ -5,18 +5,20 @@ LinKit v4 Core is a multi-sensor wildlife tracker firmware running on nRF52840 (
 ## Features
 
 - **GNSS** - u-blox M10Q GPS with AssistNow Online/Offline, configurable dynamic models, HDOP/HACC filtering
-- **Argos Satellite TX/RX** - Pass prediction, legacy, duty cycle, and Doppler modes. Supports KIM2 (CLS) and SMD (Arribada, A+ protocol) modules
-- **LoRaWAN** - RAK3172-SiP module (Semtech SX1262), OTAA/ABP, EU868 (+ other bands), Class A/B/C
-- **Pressure Sensor** - LPS28DFW barometric pressure with altitude computation and configurable full scale (1260/4060 hPa)
-- **Accelerometer** - BMA400 3-axis with wakeup detection, activity monitoring, configurable measurement range
-- **Thermistor** - NTC temperature sensor with wakeup threshold
-- **Underwater Detection** - Saltwater switch (analog with auto-calibration, 5-level detection), pressure-based, GNSS-based
-- **Geofencing Zones** - Circular zone with out-of-zone detection and alternate Argos configuration
+- Optional communication:
+  - **Argos Satellite TX/RX** - Pass prediction, legacy, duty cycle, and Doppler modes. Supports KIM2 (CLS) and SMD (Arribada, A+ protocol) modules
+  - **LoRaWAN** - RAK3172-SiP module (Semtech SX1262), OTAA/ABP, EU868 (+ other bands), Class A/B/C
+- Optional sensors:
+  - **Pressure Sensor** - LPS28DFW barometric pressure with altitude computation and configurable full scale (1260/4060 hPa)
+  - **Accelerometer** - BMA400 3-axis with wakeup detection, activity monitoring, configurable measurement range
+  - **Thermistor** - NTC temperature sensor with wakeup threshold
+  - **Underwater Detection** - Saltwater switch (analog with auto-calibration, 5-level detection), pressure-based, GNSS-based
+  - **Geofencing Zones** - Circular zone with out-of-zone detection and alternate Argos configuration
+  - **Camera** - Optional camera trigger on surfaced/accelerometer wakeup events
 - **Low Battery Management** - Configurable threshold with alternate GNSS/Argos parameters and critical shutdown
-- **Camera** - Optional camera trigger on surfaced/accelerometer wakeup events
 - **Dive Mode** - Dive state machine with reed switch pause/resume
 - **Bird Mortality Detection** (RSPB) - Automatic mortality confidence from activity, temperature, and GPS stationarity
-- **206 Configurable Parameters** - Read/write via DTE commands over USB/BLE/UART
+- **Configurable Parameters for varierty of usage** - Read/write via DTE commands over USB/BLE/UART
 - **Sensor Data Logging** - Per-sensor CSV-formatted flash logs with DUMPD retrieval
 - **Sensor Data in TX** - Configurable sensor data aggregation (oneshot/mean/median) appended to Argos/LoRa packets
 
