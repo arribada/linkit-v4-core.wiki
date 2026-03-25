@@ -535,13 +535,19 @@ Three dedicated RSPB packet types (see [Satellite Message Format](10-Satellite-M
 
 | Type | Name | Modulation | Bits | When Used |
 |------|------|-----------|------|-----------|
-| 4 (`100`) | RSPB Long | LDA2 | 136 | Normal mode with GPS fix |
+| 4 (`100`) | RSPB Long | LDA2 | 181 | Normal mode with GPS fix |
 | 5 (`101`) | RSPB Short | LDK | 122 | Normal mode, compact (configurable via RSP01) |
 | 6 (`110`) | RSPB Doppler | VLDA4 | 24 | Low battery / no GPS — bird status only |
 
-**RSPB Long/Short (with GPS):**
+**RSPB Long (with GPS, 181 bits):**
 ```
-[Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 15-29b][Thermistor 14b][Activity 8b][Mortality% 7b]
+[Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 29b][Thermistor 14b][AXL X 15b][AXL Y 15b][AXL Z 15b][Activity 8b][Mortality% 7b]
+  3 + 16 + 51 + 8 + 29 + 14 + 15 + 15 + 15 + 8 + 7 = 181 bits
+```
+
+**RSPB Short (with GPS, 122 bits):**
+```
+[Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 15b][Thermistor 14b][Activity 8b][Mortality% 7b]
 ```
 
 **RSPB Doppler (no GPS):**
@@ -553,7 +559,7 @@ Mortality confidence (7 bits, 0-100%) is **always transmitted** in all three pac
 
 **Note on Low Battery Doppler:** Without GPS, the mortality algorithm can only use activity + temperature (max ~70% confidence). The RSPB Doppler still sends the current confidence and activity so operators can see the bird's status remotely.
 
-Note: AXL X/Y/Z axes and AXL temperature are dropped for RSPB (useless for birds). Only the activity score (8 bits) is kept.
+Note: AXL X/Y/Z axes (15 bits each) are included in RSPB Long for orientation analysis. AXL temperature is dropped. The activity score (8 bits) is included in both Long and Short packets.
 
 ## Device Identity
 

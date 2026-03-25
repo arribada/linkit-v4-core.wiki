@@ -18,7 +18,7 @@ LinKit v4 Core is a multi-sensor wildlife tracker firmware running on nRF52840 (
 - **Low Battery Management** - Configurable threshold with alternate GNSS/Argos parameters and critical shutdown
 - **Dive Mode** - Dive state machine with reed switch pause/resume
 - **Bird Mortality Detection** (RSPB) - Automatic mortality confidence from activity, temperature, and GPS stationarity
-- **Configurable Parameters for varierty of usage** - Read/write via DTE commands over USB/BLE/UART
+- **Configurable Parameters for variety of usage** - Read/write via DTE commands over USB/BLE/UART
 - **Sensor Data Logging** - Per-sensor CSV-formatted flash logs with DUMPD retrieval
 - **Sensor Data in TX** - Configurable sensor data aggregation (oneshot/mean/median) appended to Argos/LoRa packets
 

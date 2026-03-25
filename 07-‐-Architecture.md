@@ -8,13 +8,13 @@
 ├─────────────────────────────────┤
 │     DTE Protocol Layer          │  DTEHandler, encoder/decoder
 ├─────────────────────────────────┤
-│    Configuration Store          │  178 params, flash persistence
+│    Configuration Store          │  211 params, flash persistence
 ├─────────────────────────────────┤
 │   Hardware Abstraction Layer    │  Sensor, Timer, PMU, GPIO
 ├─────────────────────────────────┤
 │    Board Support Package        │  linkitv4_v1.0, rspbtracker_v1.0
 ├─────────────────────────────────┤
-│     nRF52840 + SoftDevice       │  Nordic SDK 17.1.0
+│     nRF52840 + SoftDevice       │  Nordic SDK 17.0.2
 └─────────────────────────────────┘
 ```
 
@@ -130,6 +130,8 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 | ARGOSTxService | core/services/argos_tx_service.hpp | Argos satellite TX with pass prediction. Modes: OFF, PASS_PREDICTION, LEGACY, DUTY_CYCLE, DOPPLER | ARGOS_MODE, TR_NOM, NTRY_PER_MESSAGE, DUTY_CYCLE, ARGOS_DEPTH_PILE |
 | ARGOSRxService | core/services/argos_rx_service.hpp | Receives AOP updates from Argos downlink | ARGOS_RX_EN, ARGOS_RX_MAX_WINDOW, ARGOS_RX_AOP_UPDATE_PERIOD |
 | GPSService | core/services/gps_service.hpp | GNSS acquisition with filtering and dynamic models. Cold start retry, AssistNow, HDOP/HACC filtering | GNSS_EN, GNSS_ACQ_TIMEOUT, GNSS_FIX_MODE, GNSS_DYN_MODEL |
+| LoRaTxService | core/services/lora_tx_service.hpp | LoRa RAK3172 TX service. Compact binary packets over LoRaWAN (OTAA/ABP) | LRP01-LRP15 |
+| MortalityService | core/services/mortality_service.hpp | RSPB bird mortality detection from activity, temperature, GPS stationarity | MTP01-MTP07 |
 
 ## Sensor Services
 
@@ -164,7 +166,7 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 
 # Configuration System
 
-The configuration system manages 178 typed parameters stored in flash memory. Parameters are accessed by ParamID enum and exposed to pylinkit via 5-character DTE keys.
+The configuration system manages 211 typed parameters stored in flash memory. Parameters are accessed by ParamID enum and exposed to pylinkit via 5-character DTE keys.
 
 ## ConfigurationStore
 
@@ -206,7 +208,7 @@ using BaseType = std::variant<
 ## Config Version Code
 
 ```cpp
-static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x15;
+static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x17;
 ```
 
 When the version code is bumped, existing devices perform a factory reset on next boot to load new defaults. This is necessary when adding new parameters or changing default values.
@@ -379,6 +381,18 @@ void LPS28DFW::read(double& temperature, double& pressure) {
 - **UART**: UART_GPS for u-blox GPS, debug output via UART or USB CDC
 - **GPIO**: GPIOPins::set/clear/read, acquire_sensors_pwr/release_sensors_pwr, named pins in BSP
 
+## Communication Module Variants
+
+Three mutually exclusive satellite/radio communication modules, selected at build time:
+
+| Module | Interface | Baud Rate | Files | Build Flag |
+|--------|-----------|-----------|-------|------------|
+| **KIM2** | UART async (AT commands) | 9600 | `ports/nrf52840/core/hardware/kim2/` | Default (no flag) |
+| **SMD** | SPI (A+ protocol) | N/A | `ports/nrf52840/core/hardware/smd_sat/` | `-DARGOS_SMD=ON` |
+| **LoRa RAK3172** | UART async (RUI3 AT commands) | 115200 | `ports/nrf52840/core/hardware/lora_rak3172/` | `-DLORA_RAK3172=ON` |
+
+All three implement the `KineisDevice` interface and use the `EventEmitter<Listener>` pattern. KIM2 and SMD are used by `ArgosTxService`; LoRa RAK3172 is used by `LoRaTxService`.
+
 ## LED Abstraction
 
 **Single-Color LED** (`core/hardware/led.hpp`): on(), off(), get_state(), flash(period_ms), is_flashing(). Implementations: GPIOLed, NrfLed.
@@ -455,6 +469,11 @@ Each service defines a packed struct overlaying LogEntry:
 | 7 | ZONE | Geofence events |
 | 8 | OTA_UPDATE | Firmware update events |
 | 9 | BLE | BLE connection events |
+| 10 | PRESSURE | Pressure sensor data |
+| 11 | THERMISTOR | Thermistor sensor data |
+| 12 | TSYS01 | Sea temperature sensor data |
+| 13 | SWS | Saltwater switch events |
+| 14 | MORTALITY | Mortality detection logs |
 
 Logs are retrieved via the DUMPD command, which paginates entries and returns base64-encoded CSV data.
 

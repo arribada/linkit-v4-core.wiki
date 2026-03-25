@@ -41,7 +41,7 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
-| ARP05 | TR_NOM | 30-1200s | 60 | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
+| ARP05 | TR_NOM | 30-1200s | 30 | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
 | ARP19 | NTRY_PER_MESSAGE | 0-86400 | 0 (SB: 6) | **TX repetitions per message.** Number of times each message is repeated on-air within a single TX slot. Higher = better chance of satellite reception but more power. 0 means transmit once. Typical: 3-6 for field deployments. |
 | ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** The temperature-compensated crystal oscillator needs time to stabilize for accurate frequency. 5s is safe for most conditions. Reduce only if power is critical and temperature is stable. |
 | ARP30 | ARGOS_TIME_SYNC_BURST_EN | BOOL | true | **Time-synchronized burst mode.** When enabled, the device aligns TX to Argos time slots for better satellite detection probability. Should be enabled for production deployments. |
@@ -409,6 +409,29 @@ These parameters are used for Argos TX certification and testing. Not used in no
 | CTP02 | CERT_TX_PAYLOAD | 27 bytes 0xFF | **Certification TX payload.** Fixed hex-encoded data transmitted in certification mode. |
 | CTP03 | CERT_TX_MODULATION | LDA2 (1) | **Certification modulation.** 0 = LDK, 1 = LDA2, 2 = VLDA4. |
 | CTP04 | CERT_TX_REPETITION | 60s | **Certification TX interval.** Time between certification transmissions. |
+
+---
+
+# Adaptive Modulation & Radio Configuration
+
+Per-modulation radio configurations and adaptive modulation control. When adaptive modulation is enabled, the firmware auto-selects LDK/LDA2/VLDA4 based on packet type.
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| ARP51 | ARGOS_RADIOCONF_LDK | (device-specific) | **LDK radio configuration.** 16-byte hex string for LDK modulation parameters from Kineis. |
+| ARP52 | ARGOS_RADIOCONF_LDA2 | (device-specific) | **LDA2 radio configuration.** 16-byte hex string for LDA2 modulation parameters from Kineis. |
+| ARP53 | ARGOS_RADIOCONF_VLDA4 | (device-specific) | **VLDA4 radio configuration.** 16-byte hex string for VLDA4 modulation parameters from Kineis. |
+| ARP54 | ARGOS_ADAPTIVE_MODULATION | false | **Adaptive modulation enable.** When ON, firmware auto-selects modulation (LDK/LDA2/VLDA4) based on packet type. When OFF, LDA2 is used for all packets. |
+
+---
+
+# RSPB Configuration
+
+RSPB-specific parameters (only on `BOARD=RSPB` builds).
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| RSP01 | RSPB_PACKET_FORMAT | 0 | **RSPB packet format.** 0 = RSPB Long (LDA2, 181 bits, full sensors + AXL XYZ), 1 = RSPB Short (LDK, 122 bits, compact). |
 
 ---
 
