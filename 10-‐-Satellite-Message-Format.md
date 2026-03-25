@@ -16,7 +16,7 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 | 1 | `001` | [GNSS Short](#12---gnss-short-packet-single-fix) | LDK | 97 | Single GPS fix + heading + altitude |
 | 2 | `010` | [Sensor](#13---sensor-packet-gnss--sensors) | LDA2 | 192 | GPS + environmental sensors (LinkIt generic) |
 | 3 | `011` | [Doppler](#14---doppler-packet-no-gnss) | VLDA4 | 24 | No GPS, battery only |
-| 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 136 | RSPB: GPS + all sensors + mortality |
+| 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 181 | RSPB: GPS + all sensors + AXL XYZ + mortality |
 | 5 | `101` | [RSPB Short](#16---rspb-short-packet) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
 | 6 | `110` | [RSPB Doppler](#17---rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
 | 7 | `111` | *(reserved)* | - | - | Future use |
@@ -430,7 +430,7 @@ Used in:
 
 ## 1.5 - RSPB Long Packet (Bird Tracker)
 
-**Type ID: 4 (`100`). 136 bits / 17 bytes (LDA2).** RSPB-dedicated format with GPS, full pressure (value + temp), body temperature, accelerometer activity, and mortality confidence. Used when `RSP01 = 0` (RSPB_LONG).
+**Type ID: 4 (`100`). 181 bits / 23 bytes (LDA2).** RSPB-dedicated format with GPS, full pressure (value + temp), body temperature, accelerometer X/Y/Z + activity, and mortality confidence. Used when `RSP01 = 0` (RSPB_LONG).
 
 ### Bit Layout
 
@@ -449,10 +449,13 @@ Used in:
 | 78 | 15 | Pressure | `pressure_hPa * 1000` → `value / 1000.0` hPa |
 | 93 | 14 | Pressure temp | `(temp_C + 40) * 100` → `value / 100.0 - 40.0` °C |
 | 107 | 14 | Body temp (thermistor) | `(temp_C + 40) * 100` → `value / 100.0 - 40.0` °C |
-| 121 | 8 | AXL activity | Raw 0-255 |
-| 129 | 7 | Mortality confidence | Raw 0-100 (%) |
+| 121 | 15 | AXL X | `(accel_g + g_range) * 1000` → `value / 1000.0 - g_range` g |
+| 136 | 15 | AXL Y | `(accel_g + g_range) * 1000` → `value / 1000.0 - g_range` g |
+| 151 | 15 | AXL Z | `(accel_g + g_range) * 1000` → `value / 1000.0 - g_range` g |
+| 166 | 8 | AXL activity | Raw 0-255 |
+| 174 | 7 | Mortality confidence | Raw 0-100 (%) |
 
-**Total: 136 bits.** Fits in LDA2 (192 bits max) with 56 bits spare.
+**Total: 181 bits.** Fits in LDA2 (192 bits max) with 11 bits spare.
 
 ---
 
@@ -517,6 +520,14 @@ def decode_rspb_packet(data: bytes, is_short: bool = False):
         result['pressure_temp_C'] = extract(14) / 100.0 - 40.0
 
     result['body_temp_C']  = extract(14) / 100.0 - 40.0
+
+    if not is_short:
+        # RSPB Long includes X/Y/Z axes (15 bits each, g_range default = 16g)
+        g_range = 16.0
+        result['axl_x_g'] = extract(15) / 1000.0 - g_range
+        result['axl_y_g'] = extract(15) / 1000.0 - g_range
+        result['axl_z_g'] = extract(15) / 1000.0 - g_range
+
     result['axl_activity']  = extract(8)
     result['mortality_pct'] = extract(7)
 

@@ -53,16 +53,21 @@ The `build_with_bootloader.sh` script builds the application, the bootloader, an
 ```
 
 Output files (tagged with git version):
-- `<target>-v4.0.3.hex` — Application only
-- `<target>_merged-v4.0.3.hex` — **App + Bootloader + SoftDevice** (ready to flash)
+- `<target>-v4.0.3.hex` — Application only (no settings — do NOT flash directly)
+- `<target>_app_settings-v4.0.3.hex` — **App + bootloader settings** (for app-only re-flash)
+- `<target>_merged-v4.0.3.hex` — **App + Bootloader + SoftDevice + settings** (full flash)
 - `<target>_dfu-v4.0.3.zip` — OTA DFU package
 
-Flash merged hex:
+Flash commands:
 ```bash
-nrfjprog --recover
-nrfjprog -f nrf52 --program <target>_merged-v4.0.3.hex --sectorerase
-nrfjprog -f nrf52 --reset
+# Full flash (first time or after recover):
+nrfjprog --program <target>_merged-v4.0.3.hex --chiperase --verify --reset
+
+# App-only re-flash (bootloader + softdevice already on device):
+nrfjprog --program <target>_app_settings-v4.0.3.hex --sectorerase --verify --reset
 ```
+
+> **Important:** Always use `*_app_settings` (not the raw `*_board`) for app-only flash. The bootloader uses ECDSA validation and requires the settings page to match the application. Flashing without settings causes yellow LED (bootloader stuck).
 
 # Directory Structure
 

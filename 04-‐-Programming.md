@@ -38,12 +38,13 @@ All paths are relative to `ports/nrf52840/`.
 
 ### App-Only Flash (Development)
 
-When the bootloader and SoftDevice are already on the device, flash only the application for faster iteration:
+When the bootloader and SoftDevice are already on the device, flash only the application + settings for faster iteration. Use the `*_app_settings-*.hex` file (not the raw app hex), because the bootloader requires an updated settings page to validate the new application (ECDSA signature).
 
 ```bash
-nrfjprog -f nrf52 --program <app_hex_file> --sectorerase
-nrfjprog -f nrf52 --reset
+nrfjprog -f nrf52 --program <app_settings_hex_file> --sectorerase --verify --reset
 ```
+
+> **Warning:** Flashing the raw `*_board-*.hex` (without settings) will cause the bootloader to reject the application — the device will stay in bootloader mode (yellow LED).
 
 ### Flash Without Bootloader (Debug)
 
