@@ -142,17 +142,22 @@ def decode_short_packet(data: bytes):
 
 GPS entries are stored **most recent first**. The time of GPS[N] = timestamp - (N * delta_time_loc).
 
-### Delta-Time-Loc Codes
+### Delta-Time-Loc Codes (4 bits, 0-15)
 
 | Code | Interval | Code | Interval |
 |------|----------|------|----------|
-| 1 | 10 min | 6 | 3 hours |
-| 2 | 15 min | 7 | 4 hours |
-| 3 | 30 min | 8 | 6 hours |
-| 4 | 1 hour | 9 | 12 hours |
-| 5 | 2 hours | 10 | 24 hours |
+| 1 | 10 min | 9 | 12 hours |
+| 2 | 15 min | 10 | 24 hours |
+| 3 | 30 min | 11 | **1 min** |
+| 4 | 1 hour | 12 | **2 min** |
+| 5 | 2 hours | 13 | **5 min** |
+| 6 | 3 hours | 14 | **20 min** |
+| 7 | 4 hours | 15 | **45 min** |
+| 8 | 6 hours | | |
 
 Controlled by parameter `ARP11` (DLOC_ARG_NOM).
+
+**Breaking change v4.0.5:** Codes 6-10 were re-mapped. Old: 6=6h, 7=12h, 8=24h. New: 6=3h, 7=4h, 8=6h, 9=12h, 10=24h. Codes 11-15 are new (short intervals for fast-fix scenarios). Devices with stored config using old codes 6-8 will have different intervals after firmware update.
 
 ---
 

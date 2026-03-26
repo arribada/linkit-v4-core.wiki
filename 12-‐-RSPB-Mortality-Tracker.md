@@ -424,7 +424,7 @@ These LED patterns fire regardless of the `LED_MODE` setting — they are critic
 | OTA CRC failed | Flashing | Red | Until next state | Upload corrupted, transfer aborted |
 | Battery critical | Solid | Yellow | Until powerdown | SOC below critical threshold, immediate powerdown |
 
-> **Note:** For deployed RSPB trackers, `LED_MODE=0` (OFF) is recommended to save battery and avoid disturbing the bird. The LED patterns above are brief (<3s) and only occur during boot or OTA — no LED activity during normal GPS/TX cycles.
+> **Note:** For deployed RSPB trackers, `LED_MODE=0` (OFF) is recommended to save battery and avoid disturbing the bird. The LED patterns above are brief (<3s) and only occur during boot or OTA — no LED activity during normal GPS/TX cycles. Surface/dive LEDs (green/cyan flash) only apply to underwater-enabled trackers (LinkIt V4 UW), not RSPB.
 
 ## Mortality Detection
 

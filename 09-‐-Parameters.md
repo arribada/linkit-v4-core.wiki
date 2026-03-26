@@ -52,7 +52,7 @@ These parameters control how and when the device transmits to Argos satellites.
 | Key | Name | Values | Default | Description |
 |-----|------|--------|---------|-------------|
 | ARP16 | ARGOS_DEPTH_PILE | 1,2,3,4,8,12,16,20,24 | 16 (UW: 1) | **Depth pile (number of GPS fixes per message).** Controls how many GPS positions are packed into a single Argos packet. Higher = more data per message but larger packets. **1**: Send only the latest fix (used with frequent TX). **16-24**: Accumulate many fixes before sending (used with pass prediction to send a full history when a satellite passes). UW model defaults to 1 because surface time is limited. |
-| ARP11 | DLOC_ARG_NOM | AQPERIOD | 600 (SB: 3600) | **GNSS acquisition period.** Time between consecutive GNSS fix attempts in seconds. Controls how often the device acquires a new GPS position. SB model uses 3600s (1h) for birds with long surface periods. |
+| ARP11 | DLOC_ARG_NOM | AQPERIOD | 600 (SB: 3600) | **GNSS acquisition period.** Time between consecutive GNSS fix attempts in seconds. Allowed values: 60(1min), 120(2min), 300(5min), 600(10min), 900(15min), 1200(20min), 1800(30min), 2700(45min), 3600(1h), 7200(2h), 10800(3h), 14400(4h), 21600(6h), 43200(12h), 86400(24h). |
 
 ## Duty Cycle
 

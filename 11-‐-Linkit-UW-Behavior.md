@@ -486,4 +486,19 @@ All Argos modes interact with the UW detector:
 
 ---
 
-*Last updated: 2026-03-20*
+# LED Feedback on State Transitions
+
+When `LED_MODE` is not `OFF`, the tracker flashes a brief LED on each underwater state change:
+
+| Transition | Color | Duration | Description |
+|-----------|-------|----------|-------------|
+| Surface detected | **Green** flash | 100ms | Animal surfaced — TX will resume |
+| Dive detected | **Cyan** flash | 100ms | Animal submerged — TX suspended |
+
+These are single 100ms flashes (~0.2µAh per event) — negligible power impact. Useful for bench testing and field verification without debug UART.
+
+When `LED_MODE=OFF`, no LED fires on state transitions. The SWS Test Mode (`SWSTST`) provides continuous LED feedback (blue=underwater, yellow=surface) independently.
+
+---
+
+*Last updated: 2026-03-26*

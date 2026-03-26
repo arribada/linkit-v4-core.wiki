@@ -14,7 +14,7 @@ All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7
 | **Thermistor** | Optional | Optional | Optional | Always enabled |
 | **Wireless Charging** | Yes | Yes | Yes | No |
 | **BSP** | `linkitv4_v1.0/` | `linkitv4_v1.0/` | `linkitv4_v1.0/` | `rspbtracker_v1.0/` |
-| **Build Script** | `build_core.sh` | `build_linkitv4_smd.sh` | `build_linkitv4_lora.sh` | `build_rspb.sh` |
+| **Build Script** | `build_linkitv4_kim.sh` | `build_linkitv4_smd.sh` | `build_linkitv4_lora.sh` | `build_rspb.sh` |
 | **Build Dir** | `build/LINKIT/` | `build/LINKIT_SMD/` | `build/LINKIT_LORA/` | `build/RSPB/` |
 | **CMake Key Flags** | `BOARD=LINKIT` | `BOARD=LINKIT ARGOS_SMD=ON` | `BOARD=LINKIT LORA_RAK3172=ON` | `BOARD=RSPB ARGOS_SMD=ON` |
 | **Hardware Repo** | [kim-only](https://github.com/arribada/linkit-v4-hw/tree/kim-only) | [smd-only](https://github.com/arribada/linkit-v4-hw/tree/smd-only) | - | - |

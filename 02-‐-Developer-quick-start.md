@@ -54,7 +54,7 @@ Use the build scripts for each board variant:
 
 ```bash
  LinkIt V4 with KIM (default)
-./scripts/build_core.sh
+./scripts/build_linkitv4_kim.sh
 
  LinkIt V4 with SMD
 ./scripts/build_linkitv4_smd.sh
@@ -139,7 +139,7 @@ See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-
 
 | Script | Board | Communication | Build Dir |
 |--------|-------|--------------|-----------|
-| `scripts/build_core.sh` | LinkIt V4 | KIM (Argos) | `build/LINKIT/` |
+| `scripts/build_linkitv4_kim.sh` | LinkIt V4 | KIM (Argos) | `build/LINKIT/` |
 | `scripts/build_linkitv4_smd.sh` | LinkIt V4 | SMD (Argos) | `build/LINKIT_SMD/` |
 | `scripts/build_linkitv4_lora.sh` | LinkIt V4 | LoRa RAK3172 | `build/LINKIT_LORA/` |
 | `scripts/build_rspb.sh` | RSPB | SMD (Argos) | `build/RSPB/` |
@@ -176,7 +176,7 @@ docker build -t linkit-v4-build .
 ## Build Firmware in Docker
 
 ```bash
-docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_core.sh
+docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_linkitv4_kim.sh
 docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_rspb.sh
 docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_linkitv4_smd.sh
 docker run --rm -v $(pwd):/workspace linkit-v4-build ./scripts/build_linkitv4_lora.sh
