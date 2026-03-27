@@ -495,11 +495,15 @@ When `LED_MODE` is not `OFF`, the tracker flashes a brief LED on each underwater
 | Transition | Color | Duration | Description |
 |-----------|-------|----------|-------------|
 | Surface detected | **Green** flash | 100ms | Animal surfaced — TX will resume |
-| Dive detected | **Cyan** flash | 100ms | Animal submerged — TX suspended |
+| Dive detected | **Blue** flash | 100ms | Animal submerged — TX suspended |
 
 These are single 100ms flashes (~0.2µAh per event) — negligible power impact. Useful for bench testing and field verification without debug UART.
 
+**Color choice rationale:** Blue (not cyan) for dive — cyan is already used for GNSS acquisition (slow flash). Blue is not used in Operational state (only in Configuration mode for BLE), so no ambiguity.
+
 When `LED_MODE=OFF`, no LED fires on state transitions. The SWS Test Mode (`SWSTST`) provides continuous LED feedback (blue=underwater, yellow=surface) independently.
+
+**Note:** During SWSTST, the SWS test mode overwrites LED state every ~2s. Reed switch feedback (white) may be briefly visible but gets overwritten. The reed switch itself continues to function normally — only the LED feedback is affected.
 
 ---
 

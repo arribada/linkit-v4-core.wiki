@@ -351,13 +351,14 @@ new_water = 0.19 * value + 0.81 * old_water
 
 **Protection conditions** (all must be true):
 - Value > threshold_current + hysteresis
-- Value >= 2000 (absolute minimum for seawater)
-- Value >= air * 3 (or air >= 1000, to allow recovery from corrupted calibration)
+- Value >= air × 3 (or air >= 1000, to allow recovery from corrupted calibration)
 - Value >= 85% of current water_baseline OR > water_baseline
   - **Exception:** When water baseline is still estimated (no observed peak yet),
-    the guard relaxes to `ABSOLUTE_MIN_WATER_ADC` (2000) to allow full adaptation
-    from a wildly wrong initial estimate
+    the guard relaxes to `air × MIN_WATER_AIR_RATIO` to allow full adaptation
 - Not in surface lockout period
+
+**Note:** No absolute ADC floor is enforced — this allows operation in fresh/brackish water
+where ADC values can be well below 2000.
 
 Water baseline is also capped at observed peak ADC.
 
@@ -369,13 +370,16 @@ Three modes, checked when at surface > 10 seconds **and NOT in surface lockout**
 |------|-----------|--------|-------|
 | Timed recalibration | Elapsed > CALIB_INTERVAL (3600s) | air = average of surface readings | Immediate |
 | Upward adaptation | avg > air * 1.3 AND avg < threshold | air = 0.9*air + 0.1*avg | Slow (10%) |
-| Downward adaptation | avg < air * 0.7 | air = 0.8*air + 0.2*avg (min 5) | Fast (20%) |
+| Downward adaptation | avg < air * 0.7 AND contrast < 10× | air = 0.8*air + 0.2*avg (min 20) | Fast (20%) |
 
 **Changed:** Surface baseline tracking is now blocked during lockout period to prevent
 transitional readings from corrupting the air baseline.
 
-**Added:** Downward adaptation has a floor of 5 ADC counts to prevent air baseline
-collapse to zero over very long deployments.
+**Changed:** Downward adaptation is now **blocked when contrast > 10×**. High contrast
+means air/water discrimination is excellent — pulling air lower just chases noise toward
+zero without improving detection (observed in field: 695→41 drift in 45 minutes).
+
+**Changed:** Air floor raised from 5 to **20 ADC counts** (`AIR_BASELINE_FLOOR`).
 
 **Added:** `adjust_sample_delay()` is called after any air recalibration to adapt
 the RC charge time to the new contrast ratio.
@@ -400,20 +404,86 @@ readings (even 10-15% below baseline) still cross the threshold.
 
 The recalibration only applies if `new_air > old_air` (upward only) and `new_air < water`.
 
-## First-Sample Coherence Check
+## Coherence Check (first sample + continuous)
 
-On the first ADC read after boot, if the stored calibration is wildly inconsistent
-with the actual reading (e.g., stored air=1000 but reading=4800, or stored air=3000
-but reading=500), the calibration is invalidated and rebuilt from the current reading.
+**First sample:** On the first ADC read after boot, if the stored calibration is wildly
+inconsistent with the actual reading (e.g., stored air=1000 but reading=4800, or stored
+air=3000 but reading=500), the calibration is invalidated and rebuilt from the current reading.
 
-## Calibration Persistence
+**Continuous:** If the device is at surface and `raw > water_baseline × 2` for more than
+2 seconds, the water baseline is immediately adapted to the raw value. This catches
+environment changes mid-operation (e.g., device moved from indoor to outdoor after boot).
 
-All calibration data (air, water, threshold, hysteresis, timestamp, CRC) is stored in
-a single noinit RAM structure with an embedded CRC16 field. Survives MCU soft resets
-but not power cycles (unless backed by retained RAM).
+## Calibration Persistence (3-tier)
 
-**Changed:** The separate `m_calib_crc` static member has been removed. The CRC is
-now embedded directly in the `CalibrationData` struct as `m_calib.crc`.
+```
+Tier 1: noinit RAM (CRC16)     — survives soft resets
+Tier 2: SWS.CAL offsets 2-4    — survives hard resets / power cycles
+Tier 3: SWS.CAL offsets 0-1    — manual hints (SCALW or guided calibration)
+```
+
+**Boot priority chain:**
+
+```
+1. noinit CRC valid?           → use noinit (fast, soft reset)
+2. SWS.CAL offsets 2-4 valid?  → restore running calibration (hard reset)
+3. SWS.CAL offsets 0-1 set?
+   ├─ air + water both set     → use as-is (manual calibration)
+   ├─ water only set           → air = auto-detect, water = hint
+   └─ nothing                  → full auto-calibration
+```
+
+**SWS.CAL offsets:**
+
+| Offset | Content | Written by |
+|--------|---------|------------|
+| 0 | Manual water hint | `$SCALW,8,0,value` or `$SWSCAL` guided |
+| 1 | Manual air hint | `$SCALW,8,1,value` or `$SWSCAL` guided |
+| 2 | Running water baseline | Auto (on state transitions) |
+| 3 | Running air baseline | Auto (on state transitions) |
+| 4 | Observed peak ADC | Auto (when peak changes) |
+
+Flash writes occur on: calibration events, SURF↔UW transitions, coherence recalibration.
+
+## Guided Calibration ($SWSCAL)
+
+LED-assisted calibration process for pre-deployment setup:
+
+```
+$SWSCAL,1  → start guided calibration
+$SWSCAL,0  → cancel
+
+Phase 1: GREEN flashing (500ms)  → "place device in AIR"
+         → wait for 3 stable readings (±200 ADC)
+         GREEN fast flash (150ms) → sampling 10 readings
+         GREEN solid              → AIR baseline captured
+
+Phase 2: BLUE flashing (500ms)   → "place device in WATER"
+         → wait for stable readings > air × 2
+         BLUE fast flash (150ms)  → sampling 10 readings
+         BLUE solid               → WATER baseline captured
+
+Result:  WHITE flash → success (saved to SWS.CAL offsets 0-1 + flash backup)
+         RED flash   → failure (water not significantly above air)
+```
+
+Async response: `$O;SWSCAL;<status>,<air>,<water>` where status: 0=in progress, 1=success, 2=failed, 3=cancelled.
+
+## Manual Calibration ($SCALW/$SCALR)
+
+Direct read/write of calibration values via DTE:
+
+```
+$SCALW,8,0,2500    → set expected water = 2500 ADC
+$SCALW,8,1,50      → set expected air = 50 ADC
+$SCALR,8,0         → read stored water value
+$SCALR,8,1         → read stored air value
+$SCALR,8,2         → read running water baseline
+$SCALR,8,3         → read running air baseline
+$SCALR,8,4         → read observed peak ADC
+```
+
+Device ID for SWS is **8** in the SCALW/SCALR sensor table.
 
 ---
 
@@ -609,7 +679,7 @@ callback restores the LED to its normal FSM-driven state.
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `ABSOLUTE_MIN_WATER_ADC` | 2000 | Reject water readings below this (not seawater) |
+| `ABSOLUTE_MIN_WATER_ADC` | 2000 | Reference constant (no longer used as guard in water EMA) |
 | `MIN_WATER_AIR_RATIO` | 3 | Water must be >= 3x air (bypassed if air >= 1000) |
 
 ### Surface Baseline Adaptation
@@ -619,7 +689,8 @@ callback restores the LED to its normal FSM-driven state.
 | `SURFACE_ADAPT_THRESHOLD` | 1.3x | Upward air adaptation trigger (avg > air * 1.3) |
 | `MIN_SURFACE_TIME_FOR_ADAPT` | 10 s | Minimum surface time before air adaptation starts |
 | Downward threshold | 0.7x | Downward air adaptation trigger (avg < air * 0.7) |
-| Downward minimum | 5 | Air baseline cannot go below 5 ADC counts |
+| Downward contrast gate | 10× | Blocked when contrast > 10× (sensor is clean, no need) |
+| `AIR_BASELINE_FLOOR` | 20 | Air baseline cannot go below 20 ADC counts |
 
 ### Air Recalibration on L-Override
 
@@ -709,9 +780,11 @@ vs `raw_adc` when submerged.
 
 ## Calibration corrupted after reset
 
-- Calibration is in noinit RAM with embedded CRC16. If CRC fails, fresh calibration runs.
-- Power cycle (not soft reset) clears noinit RAM -> full recalibration at boot.
-- `observed_peak_adc` has its own CRC and persists independently of calibration.
+- Calibration is in noinit RAM with embedded CRC16. If CRC fails, SWS.CAL backup is used.
+- Power cycle clears noinit RAM → SWS.CAL offsets 2-4 restore running calibration.
+- If SWS.CAL also missing → manual hints (offsets 0-1) or full auto-calibration.
+- Use `$SWSCAL` guided calibration before first deployment for best cold-start behavior.
+- `$SCALR,8,2` / `$SCALR,8,3` / `$SCALR,8,4` show persisted running state.
 
 ---
 
@@ -731,11 +804,23 @@ In test mode:
 - LED shows current state: **BLUE** = underwater, **YELLOW** = surface
 - LED updates on state transitions
 
+## $SWSCAL — Guided Calibration
+
+- `$SWSCAL,1` — Start guided calibration (LED-assisted, see [Guided Calibration](#guided-calibration-swscal))
+- `$SWSCAL,0` — Cancel guided calibration
+
+Response: `$O;SWSCAL,<status>,<air>,<water>` (async push on completion)
+
+## $SCALW/$SCALR — Manual Calibration
+
+Device ID 8 = SWS. See [Manual Calibration](#manual-calibration-scalwscalr).
+
 ---
 
 *Source files*:
-- `core/services/sws_analog_service.hpp` — Header with SWSLogEntry, SWSLogFormatter
-- `core/services/sws_analog_service.cpp` — Implementation (~950 lines)
+- `core/services/sws_analog_service.hpp` — Header with SWSLogEntry, SWSLogFormatter, CalibPhase
+- `core/services/sws_analog_service.cpp` — Implementation
 - `core/services/uwdetector_service.hpp/.cpp` — Parent class (scheduling)
+- `core/configuration/calibration.hpp/.cpp` — Calibration class (SWS.CAL persistence)
 
-*Last updated: 2026-03-20*
+*Last updated: 2026-03-27*

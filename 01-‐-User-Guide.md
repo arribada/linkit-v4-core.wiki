@@ -96,7 +96,7 @@ The RGB LED provides visual feedback on the tracker state:
 | Solid (3s) | Green | GPS fix acquired |
 | Solid (3s) | Red | GPS acquisition failed (no fix) |
 | Flash (100ms) | Green | Surface detected (underwater → surface transition) |
-| Flash (100ms) | Cyan | Dive detected (surface → underwater transition) |
+| Flash (100ms) | Blue | Dive detected (surface → underwater transition) |
 | Solid | Magenta | Argos satellite transmission in progress |
 | Solid | Yellow | Battery critical |
 | Alternating | Blue/White | OTA firmware upload in progress (BLE transfer) |
