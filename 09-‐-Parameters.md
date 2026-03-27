@@ -52,7 +52,22 @@ These parameters control how and when the device transmits to Argos satellites.
 | Key | Name | Values | Default | Description |
 |-----|------|--------|---------|-------------|
 | ARP16 | ARGOS_DEPTH_PILE | 1,2,3,4,8,12,16,20,24 | 16 (UW: 1) | **Depth pile (number of GPS fixes per message).** Controls how many GPS positions are packed into a single Argos packet. Higher = more data per message but larger packets. **1**: Send only the latest fix (used with frequent TX). **16-24**: Accumulate many fixes before sending (used with pass prediction to send a full history when a satellite passes). UW model defaults to 1 because surface time is limited. |
-| ARP11 | DLOC_ARG_NOM | AQPERIOD | 600 (SB: 3600) | **GNSS acquisition period.** Time between consecutive GNSS fix attempts in seconds. Allowed values: 60(1min), 120(2min), 300(5min), 600(10min), 900(15min), 1200(20min), 1800(30min), 2700(45min), 3600(1h), 7200(2h), 10800(3h), 14400(4h), 21600(6h), 43200(12h), 86400(24h). |
+| ARP11 | DLOC_ARG_NOM | AQPERIOD | 600 (SB: 3600) | **GNSS acquisition period.** GUI sends the **index** (0-15), firmware stores seconds. See BaseDeltaTimeLoc table below. |
+
+### BaseDeltaTimeLoc — AQPERIOD index ↔ seconds (ARP11, ARP12, ZOP14)
+
+| Index | Seconds | Label | Index | Seconds | Label |
+|-------|---------|-------|-------|---------|-------|
+| 0 | 0 | Disabled | 8 | 21600 | 6 hours |
+| 1 | 600 | 10 min | 9 | 43200 | 12 hours |
+| 2 | 900 | 15 min | 10 | 86400 | 24 hours |
+| 3 | 1800 | 30 min | 11 | 60 | 1 min |
+| 4 | 3600 | 1 hour | 12 | 120 | 2 min |
+| 5 | 7200 | 2 hours | 13 | 300 | 5 min |
+| 6 | 10800 | 3 hours | 14 | 1200 | 20 min |
+| 7 | 14400 | 4 hours | 15 | 2700 | 45 min |
+
+**Breaking v4.0.5:** Codes 6-10 remapped (old: 6=6h, 7=12h, 8=24h → new: 6=3h, 7=4h, 8=6h, 9=12h, 10=24h). Codes 11-15 are new. GUI must sort by duration for display, not by index.
 
 ## Duty Cycle
 
