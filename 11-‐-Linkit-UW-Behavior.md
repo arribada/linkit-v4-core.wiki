@@ -363,6 +363,7 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 | SURFACING_BURST_INIT_S | ARP40 | 5 | 5-120 | Initial Doppler interval (seconds) |
 | SURFACING_BURST_STEP_S | ARP41 | 1 | 0-30 | Interval increment per message (seconds) |
 | SURFACING_BURST_MAX_S | ARP42 | 30 | 5-300 | Maximum Doppler interval cap (seconds) |
+| SURFACING_BURST_MAX_MSG | ARP43 | 0 | 0-255 | Maximum Doppler messages in phase 1. 0 = unlimited. When reached, Doppler phase stops even without GNSS fix. |
 | TR_NOM | ARP05 | 60 | 30-1200 | GNSS TX interval after fix (seconds) |
 | DRY_TIME_BEFORE_TX | UNP02 | 0 | 0-max | Delay before first TX after surfacing |
 
@@ -373,6 +374,7 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 - **Duty cycle** is NOT enforced during Doppler phase, only in GNSS phase
 - **Low Battery / Zone modes** can also use SURFACING_BURST (LBP04=5, ZOP11=5)
 - If no GNSS fix is acquired before next dive, only Doppler data is available
+- **Max Doppler limit** (ARP43): when set > 0, Doppler phase stops after this many messages even without GNSS fix. The service returns SCHEDULE_DISABLED — no more TX until next surfacing event.
 
 ### Session Timeline Example
 
@@ -399,8 +401,8 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
  Enable Surfacing Burst mode
 $PARMW#007;ARP01=5\r
 
- Progressive Doppler: 5s initial, +1s step, max 30s
-$PARMW#015;ARP40=5,ARP41=1,ARP42=30\r
+ Progressive Doppler: 5s initial, +1s step, max 30s interval, max 10 messages
+$PARMW#01E;ARP40=5,ARP41=1,ARP42=30,ARP43=10\r
 
  GNSS phase: 60s interval
 $PARMW#008;ARP05=60\r

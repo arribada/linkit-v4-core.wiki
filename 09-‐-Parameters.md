@@ -218,7 +218,7 @@ When the battery drops below a threshold, the device switches to a reduced-power
 | LBP08 | LB_ARGOS_DEPTH_PILE | 1 | **Depth pile in LB mode.** Usually 1 (Doppler packets are small). |
 | LBP05 | LB_ARGOS_DUTY_CYCLE | 0 | **Duty cycle mask in LB mode.** |
 | ARP12 | DLOC_ARG_LB | 3600s | **GNSS period in LB mode.** |
-| LBP14 | LB_SHUTDOWN_NTIME_SAT | 0 | **Number of TX before powerdown in LB mode** (RSPB only). 0 = use SHUTDOWN_TIMER only. Set to 2 for RSPB to send 2 Doppler messages then power off. |
+| LBP14 | LB_SHUTDOWN_NTIME_SAT | 0 | **Number of TX before powerdown in LB mode (TPL5111 only).** 0 = use SHUTDOWN_TIMER only. Set to 2 for RSPB to send 2 Doppler messages then power off. Only available on EXTERNAL_WAKEUP builds. |
 
 ---
 
@@ -370,7 +370,7 @@ These parameters are only active on `EXTERNAL_WAKEUP` builds (RSPB). They contro
 |-----|------|---------|-------------|
 | PWP01 | SHUTDOWN_TIMER | 0 | **Safety shutdown timer (seconds).** Maximum time the device stays awake per cycle. When this timer expires, the device powers down regardless of what it's doing. 0 = disabled. **RSPB recommended: 600s (10 min).** Prevents stuck sessions from draining the battery. |
 | PWP03 | BOOT_COUNTER_MODULO | 2 | **Active cycle frequency.** The device runs an active cycle (GNSS + TX) every Nth TPL5111 wakeup. Intermediate wakeups just increment the counter and power off (~50ms). **Effective cycle period = WAKEUP_PERIOD × BOOT_COUNTER_MODULO.** With default 6300s × 2 = 3.5h. RSPB typical: 4 (~7h) or 5 (~8.75h). |
-| PWP05 | SHUTDOWN_NTIME_SAT | 0 | **TX count before powerdown.** After sending this many satellite messages, the device powers down. 0 = disabled (only SHUTDOWN_TIMER controls session end). RSPB typical: 3-5. |
+| PWP05 | SHUTDOWN_NTIME_SAT | 0 | **TX count before powerdown (TPL5111 only).** After sending this many satellite messages, the device powers down. 0 = disabled (only SHUTDOWN_TIMER controls session end). RSPB typical: 3-5. Only available on EXTERNAL_WAKEUP builds — on boards without TPL5111, powerdown causes a soft reset which reboots into another TX session. |
 | PWP06 | LAST_KNOWN_RTC | 0 | **Flash-persisted RTC (read-only).** Updated on every GNSS fix and RTCW command. Used by the pseudo-RTC chain to maintain approximate time between power cycles. |
 
 **Read-only:**
