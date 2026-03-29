@@ -141,6 +141,45 @@ These parameters control the u-blox M10Q GNSS module: when it runs, how it filte
 | GNP27 | GNSS_ASSISTNOW_OFFLINE_EN | false | **Enable AssistNow Offline.** Uses pre-loaded almanac data valid for days/weeks. More useful for deployments without frequent BLE connections. Check status with `$GNSSA`. |
 | GNP31 | GNSS_TOKEN | TEXT | "" | **AssistNow authentication token.** Required by u-blox servers for AssistNow data downloads. Obtain from u-blox Thingstream portal. |
 
+## Advanced GNSS Settings
+
+These parameters control the u-blox M10Q receiver's constellation selection, signal filtering, and AssistNow Autonomous orbit tolerance. They allow fine-tuning TTFF and fix reliability for specific deployment environments.
+
+| Key | Name | Range | Default | Description |
+|-----|------|-------|---------|-------------|
+| GNP40 | GNSS_CONSTELLATION_MASK | 0x01-0x3F | 15 (0x0F) | **Constellation bitmask.** Each bit enables a GNSS constellation. See bit definitions and examples below. Default 0x0F = GPS + Galileo + GLONASS + BeiDou (M10Q factory default, 4 concurrent constellations). GPS (bit0) should always be enabled. **Replaces** the old unimplemented GNP08 (GLONASS_CONST_SELECT). |
+| GNP41 | GNSS_ORBMAXERR | 10-1000m | 300 | **AssistNow Autonomous maximum orbit error.** Controls how old the predicted orbit data can be before being rejected. Higher values extend the window where warm starts are possible (using ANA extrapolated orbits), at the cost of initial fix accuracy. 300m is a good tradeoff for wildlife tracking where getting any fix matters more than sub-meter precision. |
+| GNP42 | GNSS_MIN_CNO | 0-50 dBHz | 10 | **Minimum carrier-to-noise ratio.** Satellites with signal strength below this threshold are ignored by the navigation engine. Lower = more satellites considered (but noisier). 10 dBHz works well for marine environments with clear sky view. Reduce to 6 if operating in canopy/urban environments. |
+| GNP43 | GNSS_MIN_ELEV | 0-90° | 10 | **Minimum satellite elevation angle.** Satellites below this elevation above the horizon are ignored. Low-elevation signals suffer from atmospheric delay and multipath. 10° is appropriate for sea-level marine tracking (waves obstruct low satellites). Reduce to 5° for land-based tracking with terrain obstructions. |
+
+### Constellation bitmask (GNP40) — Bit definition
+
+The value is a 6-bit unsigned integer. Each bit independently enables one GNSS constellation. The firmware configures the u-blox M10Q receiver accordingly at each power-on.
+
+| Bit | Hex | Decimal | Constellation | Signal | Coverage | Notes |
+|-----|-----|---------|--------------|--------|----------|-------|
+| 0 | 0x01 | 1 | **GPS** (USA) | L1 C/A | Global | **Always recommended.** Primary constellation, best almanac/ephemeris support. |
+| 1 | 0x02 | 2 | **Galileo** (EU) | E1 | Global | Adds ~6-8 visible SVs. Excellent complement to GPS. |
+| 2 | 0x04 | 4 | **GLONASS** (Russia) | L1 | Global | Adds ~6-8 visible SVs. Different orbital plane improves geometry. |
+| 3 | 0x08 | 8 | **BeiDou** (China) | B1C | Global (best in Asia-Pacific) | Most useful in Asia-Pacific. M10Q uses B1C signal (not legacy B1I). |
+| 4 | 0x10 | 16 | **QZSS** (Japan) | L1 C/A | Japan regional (~70-140°E) | Augments GPS over Japan/Oceania. No benefit elsewhere. |
+| 5 | 0x20 | 32 | **SBAS** | L1 C/A | Regional (WAAS/EGNOS/MSAS) | Differential corrections for land use. **Not useful at sea** — wastes tracking channels. |
+
+To compute the value: **add the decimal values** of each constellation you want to enable.
+
+### Constellation bitmask — Common presets
+
+| Value (dec) | Value (hex) | Binary | Constellations | Use case |
+|-------------|-------------|--------|---------------|----------|
+| **15** | 0x0F | 001111 | GPS + GAL + GLO + BDS | **Default.** M10Q factory config, 4 constellations max |
+| **7** | 0x07 | 000111 | GPS + GAL + GLO | Global ocean, 3 constellations (slightly lower power) |
+| **31** | 0x1F | 011111 | GPS + GAL + GLO + BDS + QZSS | Japan / East Asia |
+| **63** | 0x3F | 111111 | All constellations | Maximum SVs, may slow TTFF on M10Q (channel sharing) |
+| **3** | 0x03 | 000011 | GPS + GAL | Low power, fewer tracking channels |
+| **1** | 0x01 | 000001 | GPS only | Minimum power, slowest TTFF |
+
+> **M10Q hardware note:** The u-blox M10Q supports **4 concurrent major GNSS constellations** (GPS, Galileo, GLONASS, BeiDou). QZSS and SBAS are augmentation systems that do not count toward this limit — they overlay GPS and function only when GPS is enabled. The default 0x0F (GPS+GAL+GLO+BDS) matches the M10Q factory configuration and provides maximum satellite visibility for fastest TTFF.
+
 ---
 
 # Underwater Detection
@@ -151,8 +190,8 @@ These parameters control how the device detects whether the animal is submerged.
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| UNP01 | UNDERWATER_EN | false (UW: true) | **Enable underwater detection.** Must be enabled for marine deployments. When disabled, the device assumes it is always at the surface. |
-| UNP10 | UNDERWATER_DETECT_SOURCE | SWS (0) | **Detection method.** **SWS (0)**: Saltwater switch — analog conductivity electrode, recommended for turtles. **PRESSURE (1)**: Depth > threshold. **GNSS (2)**: Poor GNSS signal = submerged. **SWS_GNSS (3)**: Hybrid — SWS for dive detection, GNSS for surface confirmation. |
+| UNP01 | UNDERWATER_EN | false (UW: true) | **Enable underwater detection (SWS analog).** Must be enabled for marine deployments. When disabled, the device assumes it is always at the surface. |
+| ~~UNP10~~ | ~~UNDERWATER_DETECT_SOURCE~~ | — | **Removed.** Only SWS analog is supported. Detection is enabled solely via UNP01. Slot 96 reserved. |
 | UNP02 | DRY_TIME_BEFORE_TX | 0s | **Surface delay before TX.** Seconds the device must be at the surface before Argos TX is allowed. 0 = TX immediately on surfacing. Increase if false surface detections cause wasted TX attempts. |
 
 ## Sampling
@@ -161,25 +200,22 @@ These parameters control how the device detects whether the animal is submerged.
 |-----|------|---------|-------------|
 | UNP03 | SAMPLING_UNDER_FREQ | 10s | **Sampling interval underwater.** How often the SWS electrode is read while submerged. Lower = faster surface detection but more power. 1s gives fastest response. |
 | UNP04 | SAMPLING_SURF_FREQ | 10s | **Sampling interval at surface.** How often the SWS electrode is read while at the surface. Can be slower than underwater sampling since detecting a dive is less time-critical. |
-| UNP05 | UW_MAX_SAMPLES | 1 | **Samples per detection cycle.** Number of sub-samples taken per cycle. With 1 (default), each cycle is a single read. Higher values provide averaging but slower response. |
-| UNP06 | UW_MIN_DRY_SAMPLES | 1 | **Consecutive dry samples to confirm surface.** Via threshold-based detection (not L1-L5 overrides). Higher = more stable but slower surface confirmation. |
-| UNP07 | UW_SAMPLE_GAP | 1000ms | **Gap between sub-samples.** When UW_MAX_SAMPLES > 1, the interval between consecutive sub-samples within a single cycle. |
-| UNP08 | UW_PIN_SAMPLE_DELAY | 1ms | **RC charge time before ADC read.** The time the SWS electrode pin is enabled before reading the ADC. **Must remain at 1ms** — this is a physical constant of the RC circuit that maximizes water/film discrimination. Changing it degrades detection. |
+| UNP08 | UW_PIN_SAMPLE_DELAY | 1ms | **Initial RC charge time before ADC read.** Seed value for adaptive sample delay (100-5000µs). Auto-adjusts based on electrode contrast. |
 
 ## Safety
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| UNP24 | UW_MAX_DIVE_TIME | 7200s (2h) | **Maximum dive duration.** Force surface state after this time underwater. Prevents the device from being stuck in underwater mode indefinitely (e.g., due to biofouling). 0 = disabled. |
+| UNP24 | UW_MAX_DIVE_TIME | 7200s (2h) | **Escalating dive timeout.** First 2 timeouts recalibrate water baseline and reset timer. 3rd timeout (3 × value = 6h default) forces surface + 30s lockout to give GPS/Argos a TX window. Counter resets on any real surface detection. **⚠ 0 = disabled — removes the last safety net against biofouling.** |
 | UNP25 | UW_MIN_SURFACE_TIME | 2s | **Surface lockout after detection.** After detecting surface (via L1-L5 or threshold), ignore underwater readings for this duration. Prevents oscillation from wet electrode at surface. |
-| UNP11 | UNDERWATER_DETECT_THRESH | 1.1 | **Threshold for pressure/GNSS detection methods.** For PRESSURE source: depth in meters. For GNSS source: signal quality threshold. Not used with SWS source. |
+| UNP11 | UNDERWATER_DETECT_THRESH | 1.1 | **Pressure sensor logging threshold.** Used by PressureSensorService to trigger logging on depth transitions. |
 
 ## SWS Analog Calibration
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| UNP20 | SWS_ANALOG_THRESHOLD_MIN | 0 | **Minimum valid ADC reading.** Readings below this are treated as noise/invalid. |
-| UNP21 | SWS_ANALOG_THRESHOLD_MAX | 8000 | **Maximum valid ADC.** Legacy parameter, superseded by dynamic observed peak tracking in the algorithm. |
+| ~~UNP20~~ | ~~SWS_ANALOG_THRESHOLD_MIN~~ | — | **Removed.** Thresholds are now fully auto-calibrated. Slot 132 reused as GNSS_CONSTELLATION_MASK (GNP40). |
+| ~~UNP21~~ | ~~SWS_ANALOG_THRESHOLD_MAX~~ | — | **Removed.** Superseded by dynamic observed peak tracking. Slot 133 reused as GNSS_ORBMAXERR (GNP41). |
 | UNP22 | SWS_ANALOG_HYSTERESIS | 4% | **Hysteresis as percentage of threshold.** Higher = more stable transitions but slower detection. 4% is a good balance. |
 | UNP23 | SWS_ANALOG_CALIB_INTERVAL | 3600s | **Air baseline recalibration interval.** After this time at surface, the air baseline is fully recalibrated to current readings. Handles slow biofouling drift. |
 
@@ -189,16 +225,6 @@ These parameters control how the device detects whether the animal is submerged.
 |-----|------|---------|-------------|
 | UNP12 | UW_DIVE_MODE_ENABLE | false | **Enable dive mode state machine.** Adds reed switch pause/resume for dive tracking. Specialized for dive-logging deployments. |
 | UNP13 | UW_DIVE_MODE_START_TIME | 0 | **Dive mode start time.** Unix timestamp when dive mode was activated. |
-
-## GNSS-Based Detection (UNP10=2 or 3)
-
-| Key | Name | Default | Description |
-|-----|------|---------|-------------|
-| UNP14 | UW_GNSS_DRY_SAMPLING | 14400s | **GNSS sampling interval at surface (GNSS detection).** How often to run a GNSS acquisition to confirm surface state. |
-| UNP15 | UW_GNSS_WET_SAMPLING | 14400s | **GNSS sampling interval underwater (GNSS detection).** |
-| UNP16 | UW_GNSS_MAX_SAMPLES | 10 | **GNSS detection max samples per cycle.** |
-| UNP17 | UW_GNSS_MIN_DRY_SAMPLES | 1 | **GNSS detection dry samples to confirm surface.** |
-| UNP18 | UW_GNSS_DETECT_THRESH | 1 (UW: 2) | **GNSS detection signal quality threshold.** Number of satellites below which the device is considered submerged. |
 
 ---
 

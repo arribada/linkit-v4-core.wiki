@@ -141,6 +141,7 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | `ARGOS_SMD` | OFF | Enable SMD satellite module (A+ protocol) |
 | `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor: ANALOG, FAKE, STC3117 |
 | `GPS_FAKE_POSITION` | 0 | Simulate GPS fix at Saint-Paul, Reunion |
+| `GNSS_HAS_BACKUP_BATTERY` | 0 | Enable GNSS fast path when V_BCKP coin cell is fitted. When set to 1, the M10Q skips full reconfiguration on power-on if BBR (battery-backed RAM) data is still valid, reducing TTFF by ~2-3s. The driver validates BBR integrity by testing the high baud rate — if the coin cell is dead, it falls back to full configuration automatically. |
 | `EXT_GPIO5_DEVICE` | CAM | External GPIO5 device: CAM or BUZZER |
 | `DEBUG_LEVEL` | 3 | Debug verbosity (0=off, 3=trace) |
 | `CMAKE_BUILD_TYPE` | Debug | Debug or Release |

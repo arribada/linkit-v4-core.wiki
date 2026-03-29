@@ -143,10 +143,7 @@ Each call to `detector_state()` executes these steps in order:
  2. FIRST-SAMPLE COHERENCE CHECK (once after boot)
     If stored calibration is incoherent with first reading -> recalibrate
 
- 3. UPDATE OBSERVED PEAK ADC
-    Track highest ADC ever seen (persistent in noinit RAM)
-
- 4. FILTERING
+ 3. FILTERING
     filtered_value = moving_average(raw, history_size=2)
     Uses proper count tracking (not skipping zeros)
 
@@ -169,12 +166,18 @@ Each call to `detector_state()` executes these steps in order:
     in between -> maintain current state
     threshold_low protected against underflow (clamped above air baseline)
 
-10. APPLY SURFACE OVERRIDE (L1-L5)
-    If any level triggered: force surface, recalibrate air via EMA (15% weight),
-    cap air at 70% of water, adjust sample delay, apply lockout
+ 9b. UPDATE OBSERVED PEAK ADC
+    Track highest ADC ever seen (persistent in noinit RAM)
+    Placed AFTER water baseline EMA so water_is_estimated flag is correct on first dive
 
-11. MAX DIVE TIMEOUT
-    If underwater > max_dive_time -> force surface + 30s lockout
+10. APPLY SURFACE OVERRIDE (L1-L5)
+    If any level triggered: force surface, recalibrate air via EMA (15% weight, bidirectional),
+    cap air at 70% of water (floor at AIR_BASELINE_FLOOR), adjust sample delay, apply lockout
+
+11. MAX DIVE TIMEOUT — escalating response
+    Timeout 1-2: refresh water baseline, reset timer (legitimate long dives)
+    Timeout 3: FORCE SURFACE + 30s lockout (biofouling safety net)
+    Counter resets on any real state change
 
 12. SURFACE LOCKOUT (time-based)
     Compared against actual time in surface state (not sample count).
@@ -335,11 +338,11 @@ L5: peak-relative with time gate         -> last resort safety net
 
 Takes 10 ADC samples, 100ms apart. If average > 2500: assumes device booted
 in water and swaps air/water estimates. Otherwise, `air = average`,
-`water = air * 3` (capped at both `air + 3000` and observed peak ADC).
+`water = air * 3` (capped at `air * 5` and observed peak ADC).
 
-**Added:** The water estimate is now also capped at `air + 3000`. This prevents
-absurd water estimates when air is already high from dirty pins (e.g., air=1900
--> water would be 5700, but no real electrode produces that gap).
+The water estimate is capped at `air × 5`. This prevents absurd water estimates
+when air is already high from dirty pins (e.g., air=1900 -> water would be 5700,
+but capped at 9500 which is proportional).
 
 ## Water Baseline (EMA, continuous)
 
@@ -370,14 +373,15 @@ Three modes, checked when at surface > 10 seconds **and NOT in surface lockout**
 |------|-----------|--------|-------|
 | Timed recalibration | Elapsed > CALIB_INTERVAL (3600s) | air = average of surface readings | Immediate |
 | Upward adaptation | avg > air * 1.3 AND avg < threshold | air = 0.9*air + 0.1*avg | Slow (10%) |
-| Downward adaptation | avg < air * 0.7 AND contrast < 10× | air = 0.8*air + 0.2*avg (min 20) | Fast (20%) |
+| Downward adaptation | avg < air * 0.7 AND air >= avg × 2 | air = 0.8*air + 0.2*avg (min 20) | Fast (20%) |
 
 **Changed:** Surface baseline tracking is now blocked during lockout period to prevent
 transitional readings from corrupting the air baseline.
 
-**Changed:** Downward adaptation is now **blocked when contrast > 10×**. High contrast
-means air/water discrimination is excellent — pulling air lower just chases noise toward
-zero without improving detection (observed in field: 695→41 drift in 45 minutes).
+**Changed:** Downward adaptation is now blocked when air is already close to actual
+surface readings (`air < avg × 2`). This replaces the old absolute contrast gate (>10×)
+which permanently blocked adaptation once water baseline was established, preventing
+correction of overestimated air baselines.
 
 **Changed:** Air floor raised from 5 to **20 ADC counts** (`AIR_BASELINE_FLOOR`).
 
@@ -402,7 +406,8 @@ approach prevents corruption from transitional readings.
 that `threshold_high` never exceeds ~86% of the water baseline, so actual water
 readings (even 10-15% below baseline) still cross the threshold.
 
-The recalibration only applies if `new_air > old_air` (upward only) and `new_air < water`.
+The recalibration applies if `new_air != old_air` (bidirectional) and `new_air < water`.
+Air is also floored at `AIR_BASELINE_FLOOR` (20 ADC counts) to prevent collapse.
 
 ## Coherence Check (first sample + continuous)
 
@@ -502,7 +507,7 @@ When calibrating in air with wet electrodes:
 A persistent tracker (noinit RAM + CRC) records the highest ADC value actually
 observed during operation. This value caps:
 
-1. **Water baseline estimation**: `air * 3` capped at observed peak (and at `air + 3000`)
+1. **Water baseline estimation**: `air * 3` capped at observed peak (and at `air * 5`)
 2. **EMA water updates**: new_water capped at observed peak
 3. **Threshold + hysteresis**: if threshold_current + hysteresis > observed peak,
    both are reduced proportionally
@@ -541,19 +546,40 @@ microsecond-precision timing of the RC charge period.
 
 # Safety Mechanisms
 
-## Max Dive Timeout (default: 7200s = 2h)
+## Max Dive Timeout — Escalating Response (default: 7200s = 2h)
 
-If underwater longer than `UW_MAX_DIVE_TIME`:
-- Forces surface state
-- Does NOT recalibrate air baseline (would corrupt it with underwater values)
-- Activates 30s surface lockout
+The max dive timeout uses a **3-stage escalation** to balance legitimate long dives
+against biofouling-induced detection failure:
+
+```
+Timeout 1 (T+2h):  Recalibrate water baseline from current reading. Reset timer.
+Timeout 2 (T+4h):  Recalibrate again. Reset timer.
+Timeout 3 (T+6h):  FORCE SURFACE + 30s lockout. Reset escalation counter.
+                    GPS and Argos TX get a window to transmit.
+```
+
+**On each timeout:**
+- Water baseline refreshed from current filtered reading (corrects drift/biofouling)
+- Air baseline NOT touched (would corrupt it with underwater values)
+
+**On escalation (3rd timeout):**
+- `new_state = false` → forces surface event to FSM and all services
+- 30s lockout (`SURFACE_LOCKOUT_DURATION_SEC`) prevents immediate re-submersion
+- Escalation counter resets → cycle restarts if still underwater after lockout
+
+**Counter reset:** Any real state change (surface detected via L1-L5 or threshold)
+resets the escalation counter to 0.
+
+**⚠ WARNING:** Setting `UW_MAX_DIVE_TIME = 0` disables the timeout entirely.
+This removes the last safety net against biofouling-induced permanent underwater
+lock. **Never deploy with UW_MAX_DIVE_TIME = 0 on marine trackers.**
 
 ## Surface Lockout (time-based)
 
-After a surface override (L1-L5) or max dive timeout:
+After a surface override (L1-L5) or max dive timeout escalation:
 - Lockout duration compared against **actual time in surface state** (not sample count)
 - `UW_MIN_SURFACE_TIME` seconds of forced surface (default 2s) after L-override
-- After max dive timeout: 30s lockout (`SURFACE_LOCKOUT_DURATION_SEC`)
+- After max dive timeout escalation: 30s lockout (`SURFACE_LOCKOUT_DURATION_SEC`)
 - During lockout:
   - Water baseline is NOT updated
   - Air baseline adaptation is blocked
@@ -639,11 +665,9 @@ callback restores the LED to its normal FSM-driven state.
 | `UW_MAX_SAMPLES` | **1** | Samples per detection cycle. 1 = immediate dive detection. |
 | `UW_MIN_DRY_SAMPLES` | **1** | Consecutive dry samples to confirm surface via threshold. |
 | `UW_SAMPLE_GAP` | **1000 ms** | Interval between sub-samples within a batch (when MAX_SAMPLES > 1). |
-| `SWS_ANALOG_THRESHOLD_MIN` | **0** | Minimum valid ADC reading. |
-| `SWS_ANALOG_THRESHOLD_MAX` | **8000** | Maximum valid ADC (legacy, superseded by observed peak). |
 | `SWS_ANALOG_HYSTERESIS` | **4%** | Hysteresis as % of threshold. Higher = more stable but slower detection. |
 | `SWS_ANALOG_CALIB_INTERVAL` | **3600 s** | Air baseline timed recalibration interval (1h). |
-| `UW_MAX_DIVE_TIME` | **7200 s** | Force surface after this time underwater (2h). 0 = disabled. |
+| `UW_MAX_DIVE_TIME` | **7200 s** | Escalating dive timeout (2h). First 2 timeouts recalibrate water baseline. 3rd forces surface + 30s lockout. **⚠ 0 = disabled — removes safety net.** |
 | `UW_MIN_SURFACE_TIME` | **2 s** | Lockout after surface override. Prevents oscillation. |
 | `SAMPLING_UNDER_FREQ` | **10 s** | Sampling period when underwater. |
 | `SAMPLING_SURF_FREQ` | **10 s** | Sampling period when at surface. |
@@ -689,7 +713,7 @@ callback restores the LED to its normal FSM-driven state.
 | `SURFACE_ADAPT_THRESHOLD` | 1.3x | Upward air adaptation trigger (avg > air * 1.3) |
 | `MIN_SURFACE_TIME_FOR_ADAPT` | 10 s | Minimum surface time before air adaptation starts |
 | Downward threshold | 0.7x | Downward air adaptation trigger (avg < air * 0.7) |
-| Downward contrast gate | 10× | Blocked when contrast > 10× (sensor is clean, no need) |
+| Downward proximity gate | air < avg × 2 | Blocked when air is already close to actual readings |
 | `AIR_BASELINE_FLOOR` | 20 | Air baseline cannot go below 20 ADC counts |
 
 ### Air Recalibration on L-Override
@@ -823,4 +847,4 @@ Device ID 8 = SWS. See [Manual Calibration](#manual-calibration-scalwscalr).
 - `core/services/uwdetector_service.hpp/.cpp` — Parent class (scheduling)
 - `core/configuration/calibration.hpp/.cpp` — Calibration class (SWS.CAL persistence)
 
-*Last updated: 2026-03-27*
+*Last updated: 2026-03-30*

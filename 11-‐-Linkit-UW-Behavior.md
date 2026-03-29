@@ -51,19 +51,15 @@ callback with the new state. The schedulers react as follows:
 
 ---
 
-# Detection Sources
+# Detection Source
 
-The tracker supports multiple methods to detect underwater state:
+The tracker uses **SWS (Saltwater Switch)** analog conductivity detection as its
+sole underwater detection method. Previous sources (Pressure Sensor, GNSS, SWS+GNSS)
+have been removed — the SWS analog algorithm with auto-calibration and 5-level
+surface detection provides robust detection for all marine deployments.
 
-| Source | ID | Description |
-|--------|----|-------------|
-| SWS | 0 | Saltwater switch (analog conductivity electrode) |
-| PRESSURE_SENSOR | 1 | Pressure sensor (depth > threshold) |
-| GNSS | 2 | GNSS signal quality (poor signal = submerged) |
-| SWS_GNSS | 3 | Hybrid: SWS for transitions, GNSS for surface confirmation |
-
-For marine turtle deployments, **SWS (Saltwater Switch)** is the recommended
-and most robust method.
+The `UNDERWATER_DETECT_SOURCE` parameter (UNP10) has been retired. Detection is
+enabled solely via `UNDERWATER_EN` (UNP01).
 
 ## Interaction with Battery Modes
 
@@ -116,7 +112,7 @@ Between samples (1s apart), the 1M pull-down fully discharges the cap
     |
     v
   avg > 2500? --> Started in water: water=avg, air=avg/3
-  avg <= 2500? --> Started in air: air=avg, water=min(air*3, air+3000, observed_peak)
+  avg <= 2500? --> Started in air: air=avg, water=min(air*3, air*5, observed_peak)
     |
     v
   Calculate threshold and store in noinit RAM with CRC16
@@ -213,18 +209,16 @@ For full algorithm details, see [13-SWS-Algorithm.md](13-SWS-Algorithm.md).
 # Safety Mechanisms
 
 ```
-  Max Dive Time (default 7200s = 2h):
-    If underwater > max_dive_time -> force SURFACE
-    Activate surface lockout (30s) to prevent immediate re-submersion
-    Does NOT recalibrate (would corrupt baselines with underwater values)
+  Max Dive Time — Escalating (default 7200s = 2h):
+    Timeout 1-2: recalibrate water baseline, reset timer
+    Timeout 3 (after 3 × max_dive_time = 6h default):
+      FORCE SURFACE + 30s lockout (GPS/Argos TX window)
+    Counter resets on any real state change
+    ⚠ Setting UW_MAX_DIVE_TIME = 0 removes this safety net entirely
 
   Min Surface Time (default 2s):
     After any surface detection, ignore underwater for 2s
     Prevents oscillation from wet electrode at surface
-
-  Surface Lockout (30s):
-    After max dive timeout forces surface, prevent re-submersion for 30s
-    Water baseline NOT updated during lockout (readings are surface values)
 
   Proximity Guard (adaptive):
     Normal (contrast >= 5x): blocked if filtered >= 95% of max(water, dive_peak)
@@ -427,26 +421,19 @@ All Argos modes interact with the UW detector:
 
 | Parameter | DTE Key | Type | Default | Description |
 |-----------|---------|------|---------|-------------|
-| UNDERWATER_EN | UNP01 | BOOL | 0 | Enable underwater detection |
+| UNDERWATER_EN | UNP01 | BOOL | 0 | Enable underwater detection (SWS analog) |
 | DRY_TIME_BEFORE_TX | UNP02 | UINT | 0 | Seconds at surface before TX allowed |
 | SAMPLING_UNDER_FREQ | UNP03 | UINT | 10 | Sampling interval underwater (seconds) |
 | SAMPLING_SURF_FREQ | UNP04 | UINT | 10 | Sampling interval at surface (seconds) |
-| UW_MAX_SAMPLES | UNP05 | UINT | 1 | Samples per detection cycle |
-| UW_MIN_DRY_SAMPLES | UNP06 | UINT | 1 | Consecutive dry samples to confirm surface |
-| UW_SAMPLE_GAP | UNP07 | UINT | 1000 | Gap between batch sub-samples (ms) |
-| UW_PIN_SAMPLE_DELAY | UNP08 | UINT | 1 | Initial RC charge time (ms). Auto-adapts 100-5000µs based on contrast. |
-| UNDERWATER_DETECT_SOURCE | UNP10 | ENUM | 0 | 0=SWS, 1=Pressure, 2=GNSS, 3=SWS+GNSS |
-| UNDERWATER_DETECT_THRESH | UNP11 | FLOAT | 1.1 | Threshold for pressure/GNSS methods |
+| UNDERWATER_DETECT_THRESH | UNP11 | FLOAT | 1.1 | Threshold for pressure sensor logging mode |
 
 ## SWS Analog Calibration
 
 | Parameter | DTE Key | Type | Default | Description |
 |-----------|---------|------|---------|-------------|
-| SWS_ANALOG_THRESHOLD_MIN | UNP20 | UINT | 0 | Minimum valid ADC reading |
-| SWS_ANALOG_THRESHOLD_MAX | UNP21 | UINT | 8000 | Max valid ADC (legacy, superseded by observed peak) |
 | SWS_ANALOG_HYSTERESIS | UNP22 | UINT | 4 | Hysteresis as % of threshold |
 | SWS_ANALOG_CALIB_INTERVAL | UNP23 | UINT | 3600 | Air baseline recalibration interval (seconds) |
-| UW_MAX_DIVE_TIME | UNP24 | UINT | 7200 | Force surface after this duration (seconds, 0=disabled) |
+| UW_MAX_DIVE_TIME | UNP24 | UINT | 7200 | Escalating dive timeout: recalib × 2 then force surface. **0=disabled (⚠ removes safety net)** |
 | UW_MIN_SURFACE_TIME | UNP25 | UINT | 2 | Surface lockout after detection (seconds) |
 
 
@@ -461,7 +448,7 @@ All Argos modes interact with the UW detector:
 - Read `$SWSST` -> check that threshold_high < actual water ADC readings
 
 ## Device thinks it's always underwater
-- Likely biofouling — reduce `UW_MAX_DIVE_TIME` to force periodic surface
+- Likely biofouling — reduce `UW_MAX_DIVE_TIME` for more frequent water baseline recalibration
 - Check air baseline via `$SWSST` — if very high, biofouling or wet calibration
 - The downward air adaptation (avg < air * 0.7) should auto-correct over time
 
@@ -507,4 +494,4 @@ When `LED_MODE=OFF`, no LED fires on state transitions. The SWS Test Mode (`SWST
 
 ---
 
-*Last updated: 2026-03-26*
+*Last updated: 2026-03-29*
