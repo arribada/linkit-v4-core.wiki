@@ -401,7 +401,6 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 | SURFACING_BURST_STEP_S | ARP41 | 1 | 0-60 | Interval increment per message (seconds) |
 | SURFACING_BURST_MAX_S | ARP42 | 30 | 5-600 | Maximum Doppler interval cap (seconds) |
 | SURFACING_BURST_MAX_MSG | ARP43 | 0 | 0-255 | Maximum Doppler messages in phase 1. 0 = unlimited. When reached, Doppler phase stops even without GNSS fix. |
-| SURFACING_GNSS_MAX_TX | ARP44 | 0 | 0-255 | Maximum GNSS TX messages in phase 2. 0 = unlimited. Limits position messages sent after fix (does not count retries or Doppler). |
 | TR_NOM | ARP05 | 60 | 30-1200 | GNSS TX interval after fix (seconds) |
 | DRY_TIME_BEFORE_TX | UNP02 | 0 | 0-max | Delay before first TX after surfacing |
 
@@ -421,7 +420,6 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 - **Low Battery / Zone modes** can also use SURFACING_BURST (LBP04=5, ZOP11=5)
 - If no GNSS fix is acquired before next dive, only Doppler data is available
 - **Max Doppler limit** (ARP43): when set > 0, Doppler phase stops after this many messages even without GNSS fix. The service returns SCHEDULE_DISABLED — no more TX until next surfacing event. Recommended: **5-10** for sea turtles (limits energy on long surfacings).
-- **Max GNSS TX limit** (ARP44): when set > 0, GNSS phase stops after this many position messages. Prevents draining battery on very long surfacings with continuous GNSS TX. Does not count Doppler messages or retries.
 - **Modulation pre-switch**: after each TX, the firmware pre-switches the SMD modulation for the next expected TX (VLDA4→LDK on GNSS fix, LDK→VLDA4 after GNSS TX). This avoids RCONF flash writes at the critical power-on moment, saving ~1-2s per cycle.
 
 ### Session Timeline Example
@@ -450,8 +448,8 @@ $PARMW#007;ARP01=5\r
  Progressive Doppler: 5s initial, +1s step, max 30s interval, max 10 messages
 $PARMW#01E;ARP40=5,ARP41=1,ARP42=30,ARP43=10\r
 
- GNSS phase: 60s interval, max 5 GNSS messages per surfacing
-$PARMW#012;ARP05=60,ARP44=5\r
+ GNSS phase: 60s interval
+$PARMW#007;ARP05=60\r
 
  Enable underwater detection with SWS, no dry time delay
 $PARMW#00E;UNP01=1,UNP02=0\r

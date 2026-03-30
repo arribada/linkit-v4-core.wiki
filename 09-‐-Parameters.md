@@ -480,12 +480,6 @@ Parameters for the Surfacing Burst mode (ARP01=5). See [Linkit UW Behavior](11-%
 | ARP42 | SURFACING_BURST_MAX_S | 30 | 5-600 | **Maximum Doppler interval cap (seconds).** Progressive interval is capped at this value. |
 | ARP43 | SURFACING_BURST_MAX_MSG | 0 | 0-255 | **Maximum Doppler messages.** 0 = unlimited. When reached, Doppler phase stops even without GNSS fix. Recommended: 5-10 for sea turtles. |
 
-## GNSS Phase
-
-| Key | Name | Default | Range | Description |
-|-----|------|---------|-------|-------------|
-| ARP44 | SURFACING_GNSS_MAX_TX | 0 | 0-255 | **Maximum GNSS TX messages per surfacing burst.** 0 = unlimited. Limits the number of GNSS position messages sent after a fix is acquired. When reached, the burst stops. Does not count retries or Doppler messages. |
-
 ---
 
 # SMD Module Configuration
