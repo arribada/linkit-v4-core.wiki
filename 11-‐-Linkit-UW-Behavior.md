@@ -401,35 +401,44 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 | SURFACING_BURST_STEP_S | ARP41 | 1 | 0-60 | Interval increment per message (seconds) |
 | SURFACING_BURST_MAX_S | ARP42 | 30 | 5-600 | Maximum Doppler interval cap (seconds) |
 | SURFACING_BURST_MAX_MSG | ARP43 | 0 | 0-255 | Maximum Doppler messages in phase 1. 0 = unlimited. When reached, Doppler phase stops even without GNSS fix. |
+| SURFACING_GNSS_MAX_TX | ARP44 | 0 | 0-255 | Maximum GNSS TX messages in phase 2. 0 = unlimited. Limits position messages sent after fix (does not count retries or Doppler). |
 | TR_NOM | ARP05 | 60 | 30-1200 | GNSS TX interval after fix (seconds) |
 | DRY_TIME_BEFORE_TX | UNP02 | 0 | 0-max | Delay before first TX after surfacing |
 
 ### Key Behaviors
 
 - **TCXO warmup** is automatically skipped on the first TX after surfacing (saves ~5s)
+- **First GNSS TX is immediate after fix** — no waiting for TR_NOM. This is consistent across all modes:
+
+| Mode | First TX after GNSS fix | Subsequent TX |
+|------|------------------------|---------------|
+| LEGACY | Immediate (then reset TR_NOM timer) | TR_NOM |
+| DUTY_CYCLE | Immediate (then reset timer) | Duty cycle |
+| SURFACING_BURST | Immediate (phase 2) | TR_NOM |
+
 - **time_sync_burst** is ignored in Surfacing Burst mode (Doppler first, not GNSS)
 - **Duty cycle** is NOT enforced during Doppler phase, only in GNSS phase
 - **Low Battery / Zone modes** can also use SURFACING_BURST (LBP04=5, ZOP11=5)
 - If no GNSS fix is acquired before next dive, only Doppler data is available
 - **Max Doppler limit** (ARP43): when set > 0, Doppler phase stops after this many messages even without GNSS fix. The service returns SCHEDULE_DISABLED — no more TX until next surfacing event. Recommended: **5-10** for sea turtles (limits energy on long surfacings).
+- **Max GNSS TX limit** (ARP44): when set > 0, GNSS phase stops after this many position messages. Prevents draining battery on very long surfacings with continuous GNSS TX. Does not count Doppler messages or retries.
+- **Modulation pre-switch**: after each TX, the firmware pre-switches the SMD modulation for the next expected TX (VLDA4→LDK on GNSS fix, LDK→VLDA4 after GNSS TX). This avoids RCONF flash writes at the critical power-on moment, saving ~1-2s per cycle.
 
 ### Session Timeline Example
 
-**Typical turtle surfacing (GPS fix in 45s):**
+**Typical turtle surfacing (GPS fix in 16s):**
 
 ```
   T+0s     SWS detects surface -> SURFACING_BURST activated
-  T+0s     Doppler TX #1 (immediate, no TCXO warmup, 3 bytes)
-  T+5s     Doppler TX #2
-  T+11s    Doppler TX #3
-  T+18s    Doppler TX #4
-  T+26s    Doppler TX #5
-  T+35s    Doppler TX #6
-  T+45s    GPS fix acquired! -> switch to GNSS phase
-  T+105s   GNSS TX #1 (96 bits short packet with position, +60s TR_NOM)
-  T+165s   GNSS TX #2
-  T+200s   Turtle dives -> all TX suspended, burst state reset
-           Total: 6 Doppler + 2 GNSS messages in 200s surfacing
+  T+0s     Doppler TX #1 (immediate, no TCXO warmup, VLDA4 3 bytes)
+  T+5s     Doppler TX #2 (VLDA4)
+  T+11s    Doppler TX #3 (VLDA4)
+  T+16s    GPS fix acquired! -> switch to GNSS phase
+  T+16s    GNSS TX #1 (immediate, LDK 96 bits with position)
+  T+76s    GNSS TX #2 (+60s TR_NOM)
+  T+136s   GNSS TX #3
+  T+160s   Turtle dives -> all TX suspended, burst state reset
+           Total: 3 Doppler + 3 GNSS messages in 160s surfacing
 ```
 
 ### DTE Configuration Example
@@ -441,8 +450,8 @@ $PARMW#007;ARP01=5\r
  Progressive Doppler: 5s initial, +1s step, max 30s interval, max 10 messages
 $PARMW#01E;ARP40=5,ARP41=1,ARP42=30,ARP43=10\r
 
- GNSS phase: 60s interval
-$PARMW#008;ARP05=60\r
+ GNSS phase: 60s interval, max 5 GNSS messages per surfacing
+$PARMW#012;ARP05=60,ARP44=5\r
 
  Enable underwater detection with SWS, no dry time delay
 $PARMW#00E;UNP01=1,UNP02=0\r

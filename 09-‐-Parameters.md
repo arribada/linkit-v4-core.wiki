@@ -467,6 +467,37 @@ Per-modulation radio configurations and adaptive modulation control. When adapti
 
 ---
 
+# Surfacing Burst
+
+Parameters for the Surfacing Burst mode (ARP01=5). See [Linkit UW Behavior](11-%E2%80%90-Linkit-UW-Behavior) for detailed session timeline.
+
+## Doppler Phase
+
+| Key | Name | Default | Range | Description |
+|-----|------|---------|-------|-------------|
+| ARP40 | SURFACING_BURST_INIT_S | 5 | 1-120 | **Initial Doppler interval (seconds).** Delay before the 2nd Doppler message. 1st message is always immediate. |
+| ARP41 | SURFACING_BURST_STEP_S | 1 | 0-60 | **Interval increment per message.** Each subsequent Doppler adds this to the interval. 0 = fixed interval. |
+| ARP42 | SURFACING_BURST_MAX_S | 30 | 5-600 | **Maximum Doppler interval cap (seconds).** Progressive interval is capped at this value. |
+| ARP43 | SURFACING_BURST_MAX_MSG | 0 | 0-255 | **Maximum Doppler messages.** 0 = unlimited. When reached, Doppler phase stops even without GNSS fix. Recommended: 5-10 for sea turtles. |
+
+## GNSS Phase
+
+| Key | Name | Default | Range | Description |
+|-----|------|---------|-------|-------------|
+| ARP44 | SURFACING_GNSS_MAX_TX | 0 | 0-255 | **Maximum GNSS TX messages per surfacing burst.** 0 = unlimited. Limits the number of GNSS position messages sent after a fix is acquired. When reached, the burst stops. Does not count retries or Doppler messages. |
+
+---
+
+# SMD Module Configuration
+
+Parameters specific to the SMD satellite module hardware (`ARGOS_SMD=ON` builds only).
+
+| Key | Name | Default | Range | Description |
+|-----|------|---------|-------|-------------|
+| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **SMD low-power mode bitmap.** Controls what sleep modes the STM32WL can use when idle. Bitmap: 0x01=NONE, 0x02=SLEEP, 0x04=STOP, 0x08=STANDBY, 0x10=SHUTDOWN. Written to SMD via SPI at every boot (RAM-only register). **STANDBY/SHUTDOWN require the SAT_WKUP pin** (only on LinkIt V4 board). On boards without SAT_WKUP (RSPB), bits 0x08 and 0x10 are automatically masked. Default 0x01 (NONE) is safest when the host cuts power between sessions. Use 0x04 (STOP) to reduce idle current if the SMD stays powered. |
+
+---
+
 # RSPB Configuration
 
 RSPB-specific parameters (only on `BOARD=RSPB` builds).
