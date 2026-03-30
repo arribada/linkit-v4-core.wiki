@@ -264,7 +264,7 @@ $SECUR#008;12345678\r
 
 ## RTCW -- Set RTC
 
-Set the device RTC to a Unix timestamp. On RSPB builds, also updates `LAST_KNOWN_RTC` (PWP06) for the pseudo-RTC chain.
+Set the device RTC to a Unix timestamp. Also updates `LAST_KNOWN_RTC` (PWP06) on all boards for RTC persistence across power cycles.
 
 ```
 $RTCW#00A;1708444800\r

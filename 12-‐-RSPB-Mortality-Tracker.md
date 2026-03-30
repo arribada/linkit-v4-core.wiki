@@ -278,9 +278,14 @@ drift but remain usable for pass prediction and timestamping.
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
-| LAST_KNOWN_RTC | PWP06 | Flash-persisted Unix timestamp. Updated on GNSS fix and RTCW. |
-| WAKEUP_PERIOD | PWP04 | TPL5111 period in seconds (~6300s). Added to LAST_KNOWN_RTC at boot. |
+| LAST_KNOWN_RTC | PWP06 | Flash-persisted Unix timestamp. Updated on GNSS fix, PMU powerdown, and RTCW. Available on **all boards**. |
+| WAKEUP_PERIOD | PWP04 | TPL5111 period in seconds (~6300s). Added to LAST_KNOWN_RTC at boot. **RSPB only.** |
 | RTC_CURRENT_TIME | SYT01 | Live RTC value readable via STATR. |
+
+> **Note:** `LAST_KNOWN_RTC` is now persisted on **all board variants** (not just RSPB).
+> On LinkIt V4 boards (no TPL5111), the last known RTC is restored directly at boot
+> without adding a wakeup period. This enables MGA-ANO GNSS assistance data validation
+> and faster time-to-first-fix after reset/crash.
 
 ## Reading Current RTC
 

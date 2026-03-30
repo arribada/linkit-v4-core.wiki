@@ -324,6 +324,10 @@ The RSPB implements a pseudo-RTC since it may lack a battery-backed RTC:
 - This gives an approximate time immediately, before a GNSS fix corrects it
 - The value is persisted to flash
 
+> **All boards** now persist `LAST_KNOWN_RTC` after GNSS sessions and powerdown.
+> On LinkIt V4, the value is restored directly at boot (no period added) to enable
+> MGA-ANO assistance and faster TTFF.
+
 ## Shutdown Timer
 
 `SHUTDOWN_TIMER` (`PWP01`) controls max awake time per cycle. After this time, the device powers down. Set to 0 to disable (stays awake until task completion).

@@ -193,6 +193,7 @@ These parameters control how the device detects whether the animal is submerged.
 | UNP01 | UNDERWATER_EN | false (UW: true) | **Enable underwater detection (SWS analog).** Must be enabled for marine deployments. When disabled, the device assumes it is always at the surface. |
 | ~~UNP10~~ | ~~UNDERWATER_DETECT_SOURCE~~ | — | **Removed.** Only SWS analog is supported. Detection is enabled solely via UNP01. Slot 96 reserved. |
 | UNP02 | DRY_TIME_BEFORE_TX | 0s | **Surface delay before TX.** Seconds the device must be at the surface before Argos TX is allowed. 0 = TX immediately on surfacing. Increase if false surface detections cause wasted TX attempts. |
+| UNP20 | MIN_SURFACE_CYCLE_INTERVAL_S | 0 | **Surface cycle cooldown (seconds).** Minimum time between two successful surface cycles (GNSS fix + TX). If the animal resurfaces before the cooldown expires, the device skips the cycle (no GPS, no TX). **0 = disabled** (no cooldown, legacy behavior). Recommended for sea turtles: **2400** (40 min → ~36 cycles/day, targets 1 year battery life). The cooldown only activates after a TX that contained GPS data — failed GPS or Doppler-only TX do not trigger cooldown. Range: 0-86400. |
 
 ## Sampling
 
@@ -214,7 +215,7 @@ These parameters control how the device detects whether the animal is submerged.
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| ~~UNP20~~ | ~~SWS_ANALOG_THRESHOLD_MIN~~ | — | **Removed.** Thresholds are now fully auto-calibrated. Slot 132 reused as GNSS_CONSTELLATION_MASK (GNP40). |
+| ~~(old UNP20)~~ | ~~SWS_ANALOG_THRESHOLD_MIN~~ | — | **Removed.** Thresholds are now fully auto-calibrated. Slot 132 reused as GNP40. DTE key UNP20 reassigned to MIN_SURFACE_CYCLE_INTERVAL_S (slot 211). |
 | ~~UNP21~~ | ~~SWS_ANALOG_THRESHOLD_MAX~~ | — | **Removed.** Superseded by dynamic observed peak tracking. Slot 133 reused as GNSS_ORBMAXERR (GNP41). |
 | UNP22 | SWS_ANALOG_HYSTERESIS | 4% | **Hysteresis as percentage of threshold.** Higher = more stable transitions but slower detection. 4% is a good balance. |
 | UNP23 | SWS_ANALOG_CALIB_INTERVAL | 3600s | **Air baseline recalibration interval.** After this time at surface, the air baseline is fully recalibrated to current readings. Handles slow biofouling drift. |
@@ -412,7 +413,7 @@ These parameters are only active on `EXTERNAL_WAKEUP` builds (RSPB). They contro
 | PWP01 | SHUTDOWN_TIMER | 0 | **Safety shutdown timer (seconds).** Maximum time the device stays awake per cycle. When this timer expires, the device powers down regardless of what it's doing. 0 = disabled. **RSPB recommended: 600s (10 min).** Prevents stuck sessions from draining the battery. |
 | PWP03 | BOOT_COUNTER_MODULO | 2 | **Active cycle frequency.** The device runs an active cycle (GNSS + TX) every Nth TPL5111 wakeup. Intermediate wakeups just increment the counter and power off (~50ms). **Effective cycle period = WAKEUP_PERIOD × BOOT_COUNTER_MODULO.** With default 6300s × 2 = 3.5h. RSPB typical: 4 (~7h) or 5 (~8.75h). |
 | PWP05 | SHUTDOWN_NTIME_SAT | 0 | **TX count before powerdown (TPL5111 only).** After sending this many satellite messages, the device powers down. 0 = disabled (only SHUTDOWN_TIMER controls session end). RSPB typical: 3-5. Only available on EXTERNAL_WAKEUP builds — on boards without TPL5111, powerdown causes a soft reset which reboots into another TX session. |
-| PWP06 | LAST_KNOWN_RTC | 0 | **Flash-persisted RTC (read-only).** Updated on every GNSS fix and RTCW command. Used by the pseudo-RTC chain to maintain approximate time between power cycles. |
+| PWP06 | LAST_KNOWN_RTC | 0 | **Flash-persisted RTC (read-only, all boards).** Updated on every GNSS session power-off, PMU powerdown, and RTCW command. On RSPB: used by the pseudo-RTC chain (`last_rtc + WAKEUP_PERIOD`). On LinkIt V4: restored directly at boot to enable MGA-ANO GNSS assistance and faster TTFF. |
 
 **Read-only:**
 

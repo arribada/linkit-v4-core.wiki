@@ -17,8 +17,10 @@ transmissions while submerged and resumes only after the animal surfaces.
                     +-----------------+            +-----------------+
                            |                              |
                            v                              v
-                     After DRY_TIME_BEFORE_TX       deschedule() all
+                     If cooldown expired:            deschedule() all
                      --> reschedule Argos TX         Argos & GNSS tasks
+                     If cooldown active:
+                     --> skip (save battery)
 ```
 
 
@@ -47,6 +49,39 @@ callback with the new state. The schedulers react as follows:
 **GPSScheduler** (`notify_underwater_state`):
 - **Submerged**: cancels ongoing GNSS acquisition, suspends scheduling
 - **Surfaced**: resumes GNSS scheduling, allows new fix acquisition
+
+## Surface Cycle Cooldown (`MIN_SURFACE_CYCLE_INTERVAL_S`)
+
+For marine animals that surface frequently (sea turtles: up to 500 surfacings/day),
+running a full GNSS + TX cycle on every surfacing drains the battery in months.
+The **cooldown mechanism** limits how often full cycles execute:
+
+```
+  Surface #1 → GNSS fix → TX with GPS data → cooldown starts (T=0)
+      |
+  Surface #2 (T+5 min) → cooldown active → ALL services skip reschedule
+  Surface #3 (T+20 min) → cooldown active → skip
+  Surface #4 (T+41 min) → cooldown expired → GNSS fix → TX → new cooldown
+```
+
+**Behavior:**
+- Cooldown **only activates** after a successful TX that contained GPS data
+  (sensor burst, GNSS burst, or time-sync burst)
+- Doppler-only TX or failed GPS acquisitions do **not** start cooldown
+- When cooldown is active, `Service::notify_underwater_state(false)` skips
+  `reschedule()` for all services that implement `service_is_triggered_on_surfaced()`
+- `MIN_SURFACE_CYCLE_INTERVAL_S = 0` disables cooldown entirely (legacy behavior)
+
+**Energy impact:**
+
+| Cooldown | Cycles/day | Battery life (est.) |
+|----------|-----------|---------------------|
+| 0 (off) | ~500 | ~5 months |
+| 1200 (20 min) | ~72 | ~8 months |
+| 2400 (40 min) | ~36 | ~12 months |
+| 3600 (60 min) | ~24 | ~15 months |
+
+**Configuration:** `$PARMW#009;UNP20=2400\r` (set 40 min cooldown via DTE)
 
 
 ---
