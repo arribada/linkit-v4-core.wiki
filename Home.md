@@ -56,3 +56,4 @@ See [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%9
 11. [LinkIt UW Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) - Underwater mode, SWS algorithm, Argos TX modes
 12. [RSPB Bird Tracker](https://github.com/arribada/linkit-v4-core/wiki/12-%E2%80%90-RSPB-Mortality-Tracker) - TPL5111 duty cycling, battery modes, mortality detection
 13. [SWS Algorithm](https://github.com/arribada/linkit-v4-core/wiki/13-%E2%80%90-SWS-Algorithm) - SWS analog detection algorithm deep-dive
+14. [Argos TX Modes](https://github.com/arribada/linkit-v4-core/wiki/14-%E2%80%90-Argos-TX-Modes) - All Argos modes (OFF, Pass Prediction, Legacy, Duty Cycle, Doppler, Surfacing Burst), parameters, and decision guide

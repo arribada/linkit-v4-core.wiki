@@ -488,7 +488,7 @@ Parameters specific to the SMD satellite module hardware (`ARGOS_SMD=ON` builds 
 
 | Key | Name | Default | Range | Description |
 |-----|------|---------|-------|-------------|
-| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **SMD low-power mode bitmap.** Controls what sleep modes the STM32WL can use when idle. Bitmap: 0x01=NONE, 0x02=SLEEP, 0x04=STOP, 0x08=STANDBY, 0x10=SHUTDOWN. Written to SMD via SPI at every boot (RAM-only register). **STANDBY/SHUTDOWN require the SAT_WKUP pin** (only on LinkIt V4 board). On boards without SAT_WKUP (RSPB), bits 0x08 and 0x10 are automatically masked. Default 0x01 (NONE) is safest when the host cuts power between sessions. Use 0x04 (STOP) to reduce idle current if the SMD stays powered. |
+| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **NOT IMPLEMENTED.** Reserved for future use. The SMD is fully powered off (`SAT_PWR_EN=LOW`) between each TX — the LPM command is never sent. This parameter would only be useful if the SMD stays powered between TX sessions (fast back-to-back TX without power cycle). Bitmap: 0x01=NONE, 0x02=SLEEP, 0x04=STOP, 0x08=STANDBY, 0x10=SHUTDOWN. Hidden from DTE (not readable/writable). |
 
 ---
 
