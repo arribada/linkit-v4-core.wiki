@@ -65,23 +65,31 @@ The **cooldown mechanism** limits how often full cycles execute:
 ```
 
 **Behavior:**
-- Cooldown **only activates** after a successful TX that contained GPS data
-  (sensor burst, GNSS burst, or time-sync burst)
-- Doppler-only TX or failed GPS acquisitions do **not** start cooldown
+- Cooldown **activates after any TX during a surfacing cycle** — including Doppler-only
+  bursts. This ensures aborted cycles (turtle dives mid-cycle before GPS fix) also
+  trigger cooldown, preventing rapid re-triggering on short surfacings.
 - When cooldown is active, `Service::notify_underwater_state(false)` skips
   `reschedule()` for all services that implement `service_is_triggered_on_surfaced()`
+- **Passive surfacings** (during cooldown) are counted and logged via
+  `ServiceManager::notify_passive_surfacing()` for behavioral analysis
 - `MIN_SURFACE_CYCLE_INTERVAL_S = 0` disables cooldown entirely (legacy behavior)
+- **Default: 2700s (45 min)** — recommended for sea turtle deployments
 
-**Energy impact:**
+**Persistence:** The cooldown timer is stored in **noinit RAM** with CRC protection.
+It survives `PSEUDO_POWER_OFF` (soft reset) on LinkIt boards and is also saved
+explicitly in `PMU::powerdown()`. On boot, `ServiceManager::restore_cooldown_state()`
+restores the timer if the CRC is valid.
+
+**Energy impact (Saft LSP 26500, 27720 mWh, optimized config):**
 
 | Cooldown | Cycles/day | Battery life (est.) |
 |----------|-----------|---------------------|
 | 0 (off) | ~500 | ~5 months |
-| 1200 (20 min) | ~72 | ~8 months |
-| 2400 (40 min) | ~36 | ~12 months |
-| 3600 (60 min) | ~24 | ~15 months |
+| 1200 (20 min) | ~50 | ~9 months |
+| 2700 (45 min, default) | ~32 | ~14 months |
+| 3600 (60 min) | ~24 | ~16 months |
 
-**Configuration:** `$PARMW#009;UNP20=2400\r` (set 40 min cooldown via DTE)
+**Configuration:** `$PARMW#00A;UNP20=2700\r` (set 45 min cooldown via DTE)
 
 
 ---
@@ -389,9 +397,9 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 | Parameter | DTE Key | Default | Range | Description |
 |-----------|---------|---------|-------|-------------|
 | ARGOS_MODE | ARP01 | 2 | 0-5 | Set to 5 for Surfacing Burst mode |
-| SURFACING_BURST_INIT_S | ARP40 | 5 | 5-120 | Initial Doppler interval (seconds) |
-| SURFACING_BURST_STEP_S | ARP41 | 1 | 0-30 | Interval increment per message (seconds) |
-| SURFACING_BURST_MAX_S | ARP42 | 30 | 5-300 | Maximum Doppler interval cap (seconds) |
+| SURFACING_BURST_INIT_S | ARP40 | 5 | 1-120 | Initial Doppler interval (seconds). Min 1s for fast-surfacing animals. |
+| SURFACING_BURST_STEP_S | ARP41 | 1 | 0-60 | Interval increment per message (seconds) |
+| SURFACING_BURST_MAX_S | ARP42 | 30 | 5-600 | Maximum Doppler interval cap (seconds) |
 | SURFACING_BURST_MAX_MSG | ARP43 | 0 | 0-255 | Maximum Doppler messages in phase 1. 0 = unlimited. When reached, Doppler phase stops even without GNSS fix. |
 | TR_NOM | ARP05 | 60 | 30-1200 | GNSS TX interval after fix (seconds) |
 | DRY_TIME_BEFORE_TX | UNP02 | 0 | 0-max | Delay before first TX after surfacing |
@@ -403,7 +411,7 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 - **Duty cycle** is NOT enforced during Doppler phase, only in GNSS phase
 - **Low Battery / Zone modes** can also use SURFACING_BURST (LBP04=5, ZOP11=5)
 - If no GNSS fix is acquired before next dive, only Doppler data is available
-- **Max Doppler limit** (ARP43): when set > 0, Doppler phase stops after this many messages even without GNSS fix. The service returns SCHEDULE_DISABLED — no more TX until next surfacing event.
+- **Max Doppler limit** (ARP43): when set > 0, Doppler phase stops after this many messages even without GNSS fix. The service returns SCHEDULE_DISABLED — no more TX until next surfacing event. Recommended: **5-10** for sea turtles (limits energy on long surfacings).
 
 ### Session Timeline Example
 
