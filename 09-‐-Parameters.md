@@ -486,9 +486,26 @@ Parameters for the Surfacing Burst mode (ARP01=5). See [Linkit UW Behavior](11-%
 
 Parameters specific to the SMD satellite module hardware (`ARGOS_SMD=ON` builds only).
 
+**Power management:** The SMD module is fully **powered off** (`SAT_PWR_EN=LOW`) between communication sessions. The LPM mode only affects idle waits *within* a session (e.g., between consecutive TX in a surfacing burst). At the end of each session, the host cuts power to the SMD.
+
 | Key | Name | Default | Range | Description |
 |-----|------|---------|-------|-------------|
-| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **NOT IMPLEMENTED.** Reserved for future use. The SMD is fully powered off (`SAT_PWR_EN=LOW`) between each TX — the LPM command is never sent. This parameter would only be useful if the SMD stays powered between TX sessions (fast back-to-back TX without power cycle). Bitmap: 0x01=NONE, 0x02=SLEEP, 0x04=STOP, 0x08=STANDBY, 0x10=SHUTDOWN. Hidden from DTE (not readable/writable). |
+| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **SMD low-power mode bitmap.** Controls STM32WL sleep modes during idle waits between TX within a session. Bitmap: 0x01=NONE, 0x02=SLEEP, 0x04=STOP, 0x08=STANDBY, 0x10=SHUTDOWN. Written via SPI at every boot (RAM-only register, lost on power cycle). Only sent if value != NONE. **STANDBY/SHUTDOWN (0x08/0x10) require the SAT_WKUP pin** — available on LinkIt V4 only. On boards without SAT_WKUP (RSPB), these bits are automatically masked. Default 0x01 (NONE) is recommended. Use 0x04 (STOP) to reduce idle current on long inter-TX intervals. |
+
+### SPI / UART Commands
+
+| Interface | Read | Write |
+|-----------|------|-------|
+| SPI | `0x11` → 1 byte bitmap | `0x12` (REQ) → ACK, then `0x13` + bitmap |
+| UART | `AT+LPM=?` → `+LPM=0xNN` | `AT+LPM=0xNN` → `+OK` |
+
+### Wakeup Pin (STANDBY/SHUTDOWN only)
+
+When LPM includes STANDBY (0x08) or SHUTDOWN (0x10), the `SAT_WKUP` GPIO (PB3 on STM32WL) controls sleep entry/exit:
+- **idle_enter**: WKUP LOW → SMD can sleep between TX
+- **idle_exit**: WKUP HIGH + 50ms delay → SMD wakes before next TX
+- **power_on**: WKUP HIGH → ensure wake from cold start
+- **stopped**: WKUP LOW → release before power cut
 
 ---
 
