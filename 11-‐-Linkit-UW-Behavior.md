@@ -54,33 +54,59 @@ callback with the new state. The schedulers react as follows:
 
 For marine animals that surface frequently (sea turtles: up to 500 surfacings/day),
 running a full GNSS + TX cycle on every surfacing drains the battery in months.
-The **cooldown mechanism** limits how often full cycles execute:
+The **cooldown mechanism** limits how often full cycles execute.
+
+### Cooldown Lifecycle
+
+The cooldown is a two-step process: **arm** then **activate**.
+
+1. **Arming**: a flag is set during the surfacing session based on `COOLDOWN_TRIGGER_MODE` (UNP30)
+2. **Activation**: when the animal dives (UW event), if the flag is armed, `set_cycle_complete(now)` starts the timer
+3. **During cooldown**: SWS is stopped, GPS and TX are disabled. A wake timer restarts SWS when cooldown expires.
+4. **Expiry**: SWS restarts, detects next surface → full cycle resumes
+
+### Trigger Modes (UNP30)
+
+| Value | Mode | When cooldown is armed |
+|-------|------|----------------------|
+| 0 | AT_SURFACE | Immediately on surface detection. Full session still runs (Doppler + GPS + TX), but cooldown activates on next dive. |
+| 1 | END_OF_DOPPLER | When Doppler phase ends: GNSS fix received OR max Doppler messages reached. |
+| 2 | AFTER_FIRST_GNSS | After the first GNSS position message is successfully transmitted. |
+| 3 | AFTER_LAST_TX | After every TX complete — timer restarts each time. **(Default, backward compatible.)** |
+
+### Timeline Example (mode 3, default)
 
 ```
-  Surface #1 → GNSS fix → TX with GPS data → cooldown starts (T=0)
+  Surface #1 → Doppler → GNSS fix → TX #1 (arm) → TX #2 (re-arm) → Dive → cooldown starts
       |
-  Surface #2 (T+5 min) → cooldown active → ALL services skip reschedule
-  Surface #3 (T+20 min) → cooldown active → skip
-  Surface #4 (T+41 min) → cooldown expired → GNSS fix → TX → new cooldown
+  Surface #2 (T+5 min) → cooldown active → SWS stopped → passive surfacing logged
+  Surface #3 (T+20 min) → SWS still stopped → timer still running
+  Surface #4 → cooldown timer expires → SWS restarts → detects surface → full cycle
 ```
 
-**Behavior:**
-- Cooldown **activates after any TX during a surfacing cycle** — including Doppler-only
-  bursts. This ensures aborted cycles (turtle dives mid-cycle before GPS fix) also
-  trigger cooldown, preventing rapid re-triggering on short surfacings.
-- When cooldown is active, `Service::notify_underwater_state(false)` skips
-  `reschedule()` for all services that implement `service_is_triggered_on_surfaced()`
-- **Passive surfacings** (during cooldown) are counted and logged via
-  `ServiceManager::notify_passive_surfacing()` for behavioral analysis
+### During Cooldown
+
+- **SWS (UW_SENSOR)**: stopped via `pause_for_cooldown()` — no sampling, minimal power
+- **GPS (GNSS)**: not rescheduled — no power-on
+- **Argos/LoRa TX**: not rescheduled — no transmission
+- **Other sensors** (pressure, AXL, thermistor): continue if configured for underwater operation
+- **Reed switch**: always active (not a scheduled service)
+- **Wake timer**: programmed for remaining cooldown duration, restarts SWS on expiry
+
+### Behavior Notes
+
 - `MIN_SURFACE_CYCLE_INTERVAL_S = 0` disables cooldown entirely (legacy behavior)
 - **Default: 2700s (45 min)** — recommended for sea turtle deployments
+- **Passive surfacings** are counted and logged via `ServiceManager::notify_passive_surfacing()`
 
-**Persistence:** The cooldown timer is stored in **noinit RAM** with CRC protection.
+### Persistence
+
+The cooldown timer is stored in **noinit RAM** with CRC protection.
 It survives `PSEUDO_POWER_OFF` (soft reset) on LinkIt boards and is also saved
 explicitly in `PMU::powerdown()`. On boot, `ServiceManager::restore_cooldown_state()`
 restores the timer if the CRC is valid.
 
-**Energy impact (Saft LSP 26500, 27720 mWh, optimized config):**
+### Energy Impact
 
 | Cooldown | Cycles/day | Battery life (est.) |
 |----------|-----------|---------------------|
@@ -89,7 +115,15 @@ restores the timer if the CRC is valid.
 | 2700 (45 min, default) | ~32 | ~14 months |
 | 3600 (60 min) | ~24 | ~16 months |
 
-**Configuration:** `$PARMW#00A;UNP20=2700\r` (set 45 min cooldown via DTE)
+### Configuration
+
+```
+# Set 45 min cooldown with trigger after first GNSS TX
+$PARMW#010;UNP20=2700,UNP30=2\r
+
+# Set 45 min cooldown with default trigger (after last TX)
+$PARMW#00A;UNP20=2700\r
+```
 
 
 ---
