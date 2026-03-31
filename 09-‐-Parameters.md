@@ -13,8 +13,8 @@ These parameters identify the device and its Argos credentials.
 | IDP12 | ARGOS_DECID | UINT | 0 | **Argos decimal platform ID.** Assigned by CLS when registering the device on the Argos system. Must match the Argos account. Without a valid ID, transmitted messages will not be processed by the Argos ground segment. |
 | IDT06 | ARGOS_HEXID | HEX | 0 | **Argos hexadecimal platform ID.** The hex representation of the Argos ID, embedded in every transmitted packet header. Set automatically when writing ARGOS_DECID on SMD builds. |
 | IDP11 | PROFILE_NAME | TEXT | "FACTORY" | **Human-readable deployment profile name.** Used to identify which configuration is loaded on the device (e.g., "RSPB_MORTALITY_V1", "TURTLE_UW_V2"). No functional effect, purely organizational. Max 128 characters. |
-| IDP13 | ARGOS_SECKEY | TEXT | "" | **A+ security key** (SMD builds only). 128-bit AES key used for KMAC authentication in A+ protocol. Set via `PARMW` or `SMDCD`; auto-written to SMD hardware at next TX. |
-| IDP14 | ARGOS_RADIOCONF | TEXT | "" | **Master radio configuration.** TX power and frequency calibration data. Used when adaptive modulation is OFF. When adaptive modulation is ON, per-modulation RCONFs (ARP51/52/53) are used instead. |
+| IDP13 | ARGOS_SECKEY | TEXT | "" | **A+ security key** (SMD builds only). 128-bit AES key used for KMAC authentication in A+ protocol. Set via `PARMW` or `SMDCD`; auto-written to SMD hardware at next boot. Triggers KMAC profile reload. |
+| IDP14 | ARGOS_RADIOCONF | TEXT | "" | **Master radio configuration.** TX power and frequency calibration data. Used when adaptive modulation is OFF. When adaptive modulation is ON, per-modulation RCONFs (ARP51/52/53) are used instead and this value is **not written** to the SMD at boot. |
 
 **Read-only identity:**
 
@@ -43,7 +43,7 @@ These parameters control how and when the device transmits to Argos satellites.
 |-----|------|-------|---------|-------------|
 | ARP05 | TR_NOM | 30-1200s | 30 | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
 | ARP19 | NTRY_PER_MESSAGE | 0-86400 | 0 (SB: 6) | **TX repetitions per message.** Number of times each message is repeated on-air within a single TX slot. Higher = better chance of satellite reception but more power. 0 means transmit once. Typical: 3-6 for field deployments. |
-| ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** The temperature-compensated crystal oscillator needs time to stabilize for accurate frequency. 5s is safe for most conditions. Reduce only if power is critical and temperature is stable. |
+| ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** Written to SMD via SPI at every boot (RAM-only register, not persisted in flash). Automatically skipped (set to 0) on the first TX after surfacing from underwater. 5s is safe for most conditions. |
 | ARP30 | ARGOS_TIME_SYNC_BURST_EN | BOOL | true | **Time-synchronized burst mode.** When enabled, the device aligns TX to Argos time slots for better satellite detection probability. Should be enabled for production deployments. |
 | ARP31 | ARGOS_TX_JITTER_EN | BOOL | true | **TX jitter.** Adds small random timing offset to prevent collisions when multiple devices transmit simultaneously. Should be enabled when deploying multiple trackers. |
 

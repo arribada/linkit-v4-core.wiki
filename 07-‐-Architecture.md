@@ -8,7 +8,7 @@
 ├─────────────────────────────────┤
 │     DTE Protocol Layer          │  DTEHandler, encoder/decoder
 ├─────────────────────────────────┤
-│    Configuration Store          │  211 params, flash persistence
+│    Configuration Store          │  214 params, flash persistence
 ├─────────────────────────────────┤
 │   Hardware Abstraction Layer    │  Sensor, Timer, PMU, GPIO
 ├─────────────────────────────────┤
@@ -392,6 +392,35 @@ Three mutually exclusive satellite/radio communication modules, selected at buil
 | **LoRa RAK3172** | UART async (RUI3 AT commands) | 115200 | `ports/nrf52840/core/hardware/lora_rak3172/` | `-DLORA_RAK3172=ON` |
 
 All three implement the `KineisDevice` interface and use the `EventEmitter<Listener>` pattern. KIM2 and SMD are used by `ArgosTxService`; LoRa RAK3172 is used by `LoRaTxService`.
+
+### SMD Power & Boot Sequence
+
+The SMD module (STM32WL) is **fully powered off** between communication sessions (`SAT_PWR_EN=LOW`). At each session, the boot sequence is:
+
+```
+power_on (150ms) → SPI boot wait (100ms) → ping → state_load_kmac → idle → TX
+```
+
+**state_load_kmac** handles initialization on every boot:
+
+| Step | Condition | Duration | Description |
+|------|-----------|----------|-------------|
+| Deferred RCONF | Only on error recovery | ~180ms | Write RCONF + save + KMAC reload |
+| Credentials | Only if dirty (DTE write) | ~240ms | Write ID, ADDR, seckey. Skip master RCONF if adaptive modulation ON. Force KMAC reload. |
+| KMAC load | Only on first boot or after credential/RCONF change | 500ms | `load_kmac_profil(1)` — skipped on normal power cycles (profile persisted in SMD flash) |
+| TCXO warmup | Always | ~30ms | `write_tcxo_warmup()` — RAM-only register, lost on power cycle |
+| LPM mode | Only if != NONE | ~30ms | `write_lpm()` — RAM-only register, lost on power cycle |
+
+**Typical boot (no credential change, KMAC in flash): ~340ms** instead of ~2s.
+
+### Adaptive Modulation Pre-switch
+
+In Surfacing Burst mode with adaptive modulation (`ARP54=1, ARP01=5`), the RCONF is managed to minimize boot time:
+
+- After **every TX complete**: pre-switch to VLDA4 while SMD is still powered on (live SPI, not deferred). The SMD always powers off with VLDA4 in flash.
+- **Doppler TX** (`process_doppler_burst`): SMD boots with VLDA4 already in flash → no RCONF write needed.
+- **GNSS TX** (`process_gnss_burst`): `ensure_modulation(LDK)` switches live (SMD already on from Doppler phase). After TX complete, pre-switch back to VLDA4.
+- **Wakeup pin** (`SAT_EXTWAKEUP`): driven HIGH at power_on, LOW at stopped/idle_enter (for STANDBY/SHUTDOWN LPM modes). Only available on LinkIt V4 board.
 
 ## LED Abstraction
 

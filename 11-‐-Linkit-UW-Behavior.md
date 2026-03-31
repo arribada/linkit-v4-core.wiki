@@ -406,7 +406,10 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 
 ### Key Behaviors
 
-- **TCXO warmup** is automatically skipped on the first TX after surfacing (saves ~5s)
+- **SMD power management**: the SMD module is **fully powered off** (`SAT_PWR_EN=LOW`) between communication sessions. At each surfacing, the SMD boots, transmits, and powers off. LPM mode (ARP60) controls sleep between TX within the same session.
+- **TCXO warmup** is written to SMD via SPI at every boot (RAM-only register). Automatically skipped (set to 0) on the first TX after surfacing from underwater.
+- **KMAC profile** is persisted in SMD flash. Not reloaded at boot unless credentials (ID, ADDR, seckey) or RCONF have changed. Saves ~500ms per boot.
+- **Credentials** (ID, ADDR, seckey) are written to SMD only when dirty (changed via DTE). When adaptive modulation is ON, the master RCONF (IDP14) is NOT written to avoid overwriting the per-modulation RCONF in flash. KMAC reload is forced after credential write.
 - **First GNSS TX is immediate after fix** — no waiting for TR_NOM. This is consistent across all modes:
 
 | Mode | First TX after GNSS fix | Subsequent TX |
@@ -420,23 +423,38 @@ Example with INIT_S=5, STEP_S=1, MAX_S=30:
 - **Low Battery / Zone modes** can also use SURFACING_BURST (LBP04=5, ZOP11=5)
 - If no GNSS fix is acquired before next dive, only Doppler data is available
 - **Max Doppler limit** (ARP43): when set > 0, Doppler phase stops after this many messages even without GNSS fix. The service returns SCHEDULE_DISABLED — no more TX until next surfacing event. Recommended: **5-10** for sea turtles (limits energy on long surfacings).
-- **Modulation pre-switch**: after each TX, the firmware pre-switches the SMD modulation for the next expected TX (VLDA4→LDK on GNSS fix, LDK→VLDA4 after GNSS TX). This avoids RCONF flash writes at the critical power-on moment, saving ~1-2s per cycle.
+- **Modulation pre-switch** (adaptive modulation + surfacing burst): after each TX complete, the firmware always pre-switches to VLDA4 while the SMD is still powered on (live SPI). The SMD powers off with VLDA4 in flash. The LDK switch for GNSS TX is done live in `process_gnss_burst` when the SMD is already on. This eliminates RCONF flash writes at boot.
+
+### SMD Boot Budget (Surfacing Burst, adaptive modulation)
+
+```
+  power_on:         150ms   STM32WL boot (~25ms) + supply stabilization margin
+  SPI boot wait:    100ms   SPI ready at ~30ms, 100ms = 3x margin
+  ping:              30ms   Verify SPI communication
+  KMAC load:          0ms   Skipped (profile persisted in SMD flash)
+  TCXO write:        30ms   RAM-only register, written every boot
+  TX setup:        1000ms   initiate_tx + TCXO warmup (0 after dive)
+  TX poll:           500ms  is_tx_finished polling (VLDA4 24-bit)
+  ─────────────────────────
+  Total:           ~1.8s    (was ~9-14s with deferred RCONF + KMAC reload)
+```
 
 ### Session Timeline Example
 
-**Typical turtle surfacing (GPS fix in 16s):**
+**Typical turtle surfacing (GPS fix in 11s):**
 
 ```
   T+0s     SWS detects surface -> SURFACING_BURST activated
-  T+0s     Doppler TX #1 (immediate, no TCXO warmup, VLDA4 3 bytes)
-  T+5s     Doppler TX #2 (VLDA4)
-  T+11s    Doppler TX #3 (VLDA4)
-  T+16s    GPS fix acquired! -> switch to GNSS phase
-  T+16s    GNSS TX #1 (immediate, LDK 96 bits with position)
-  T+76s    GNSS TX #2 (+60s TR_NOM)
-  T+136s   GNSS TX #3
-  T+160s   Turtle dives -> all TX suspended, burst state reset
-           Total: 3 Doppler + 3 GNSS messages in 160s surfacing
+  T+0s     SMD boot (~0.3s) → Doppler TX #1 (VLDA4, no RCONF write, TCXO skip)
+  T+2s     Doppler TX #1 complete → pre-switch stays VLDA4
+  T+5s     Doppler TX #2 (VLDA4, SMD still on from #1)
+  T+7s     Doppler TX #2 complete
+  T+11s    GPS fix acquired! → switch to GNSS phase
+  T+11s    GNSS TX #1 (immediate, ensure_modulation LDK live, then TX)
+  T+14s    GNSS TX #1 complete → pre-switch to VLDA4, SMD off
+  T+74s    GNSS TX #2 (+60s TR_NOM, SMD boot, VLDA4 in flash, switch LDK live)
+  T+100s   Turtle dives → SMD already off with VLDA4 in flash
+           Total: 2 Doppler + 2 GNSS in 100s, SMD booted 2x
 ```
 
 ### DTE Configuration Example
