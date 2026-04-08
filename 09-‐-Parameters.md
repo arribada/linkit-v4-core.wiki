@@ -180,6 +180,30 @@ To compute the value: **add the decimal values** of each constellation you want 
 
 > **M10Q hardware note:** The u-blox M10Q supports **4 concurrent major GNSS constellations** (GPS, Galileo, GLONASS, BeiDou). QZSS and SBAS are augmentation systems that do not count toward this limit — they overlay GPS and function only when GPS is enabled. The default 0x0F (GPS+GAL+GLO+BDS) matches the M10Q factory configuration and provides maximum satellite visibility for fastest TTFF.
 
+## ANO Data & Fastloc
+
+| Key | Name | Range | Default | Description |
+|-----|------|-------|---------|-------------|
+| GNP44 | GNSS_ANO_STALE_DAYS | 0-365 | 5 | **AssistNow Offline (ANO) staleness threshold in days.** ANO data older than this is considered stale — the receiver falls back to cold start timeout instead of warm start. **0 = never discard** (use ANO regardless of age). 5 days is aggressive but ensures fresh orbital data for marine deployments where timing matters. Increase to 14-25 days if BLE updates are infrequent. |
+| GNP45 | GNSS_FASTLOC_ENABLE | BOOL | false | **Enable Fastloc (degraded GPS fix).** When enabled, if the GPS module obtains a 2D or 3D fix that fails the quality filters (hAcc or hDOP above threshold), the best such fix is stored and transmitted at timeout instead of reporting "no fix". The transmitted packet uses a dedicated [Fastloc message format](#18---fastloc-packet-degraded-gnss) with quality metadata (hAcc, vAcc, pDOP, hDOP, fixType, numSV). **Off by default** — enable for deployments where any position is better than no position (dense forest, rough seas, limited surface time). |
+
+### Fastloc Algorithm
+
+When `GNP45=1` and the GNSS acquisition timeout expires without a fix passing quality filters:
+
+1. During acquisition, every NAV-PVT report with a valid 2D/3D fix (but failing hAcc or hDOP filter) is evaluated
+2. The fix with the **lowest hAcc** (best horizontal accuracy) is stored as the "degraded PVT"
+3. At timeout (`max_nav_samples` reached), if a degraded PVT exists:
+   - Firmware emits `GPSEventPVTDegraded` instead of `GPSEventMaxNavSamples`
+   - GPS service logs the entry with `event_type = FASTLOC` and `valid = true`
+   - TX service builds a dedicated fastloc packet with quality metadata
+4. If no fix at all was obtained (not even a degraded 2D), the normal "no fix" path is used
+
+**Important behaviors:**
+- Fastloc does **not** set the "first fix found" flag — cold start timeout continues to be used on subsequent sessions
+- Fastloc does **not** update the pass prediction scheduler position — avoids corrupting Argos pass scheduling with inaccurate coordinates
+- Fastloc does **not** end the Doppler burst phase in SURFACING_BURST mode — satellite Doppler may compute a better position
+
 ---
 
 # Underwater Detection
@@ -438,7 +462,7 @@ These parameters are only active on `EXTERNAL_WAKEUP` builds (RSPB). They contro
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| DBP01 | DEBUG_OUTPUT_MODE | USB_CDC (1) | **Debug log output interface.** **UART (0)**: Debug output on the J3 UART connector. Default for RSPB (no USB). Requires a USB-to-UART adapter. **USB_CDC (1)**: Debug output on the USB connector as a virtual serial port. Default for LinkIt V4 (KIM, SMD, LoRa). Connect at 115200 baud 8N1. **BLE_NUS (2)**: Debug output over Bluetooth (Nordic UART Service). Available on all boards. Use nRF Connect app or `pylinkit --log`. |
+| DBP01 | DEBUG_OUTPUT_MODE | USB_CDC (1) | **Debug log output interface.** **UART (0)**: Debug output on the J3 UART connector at 460800 baud. Default for RSPB (no USB). Requires a USB-to-UART adapter. **USB_CDC (1)**: Debug output on the USB connector as a virtual serial port. Default for LinkIt V4 (KIM, SMD, LoRa). Connect at 115200 baud 8N1. **BLE_NUS (2)**: Debug output over Bluetooth (Nordic UART Service). Available on all boards. Use nRF Connect app or `pylinkit --log`. **NONE (3)**: No debug output — **recommended for field deployment**. Disables UART/USB/BLE debug output to reduce idle power from ~1.9mA to ~10µA. The internal `system.log` continues to record all INFO/WARN/ERROR messages and can be retrieved via BLE in configuration mode. |
 
 ---
 

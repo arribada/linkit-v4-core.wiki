@@ -170,9 +170,12 @@ The log output interface is configured via `DEBUG_OUTPUT_MODE` (DTE key: `DBP01`
 
 | Value | Mode | Interface | Default For |
 |-------|------|-----------|-------------|
-| 0 | UART | **J3** connector (UART, requires USB-to-UART adapter) | RSPB |
+| 0 | UART | **J3** connector (UART 460800 baud, requires USB-to-UART adapter) | RSPB |
 | 1 | USB_CDC | USB connector (virtual serial port) | LinkIt V4 (KIM, SMD, LoRa) |
 | 2 | BLE_NUS | Bluetooth Low Energy Nordic UART Service | - |
+| 3 | NONE | No debug output (**recommended for field deployment**) | - |
+
+> **Power note:** Mode NONE reduces idle power from ~1.9mA to ~10µA by not initializing any debug peripheral. The internal `system.log` (filesystem) continues recording all INFO/WARN/ERROR messages, retrievable via BLE in configuration mode.
 
 ## Connecting to Debug Log
 

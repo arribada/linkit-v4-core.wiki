@@ -292,7 +292,7 @@ pylinkit / LinkIt GUI (BLE)
 | DEPTHPILE | Decimal | BaseArgosDepthPile |
 | MODULATION | "0"-"2" | BaseArgosModulation |
 | UWDETECTSOURCE | "0"-"3" | BaseUnderwaterDetectSource |
-| DEBUGMODE | "0"-"2" | BaseDebugMode |
+| DEBUGMODE | "0"-"3" | BaseDebugMode |
 | PRESSURESENSORLOGGINGMODE | "0"-"1" | BasePressureSensorLoggingMode |
 | PRESSURESENSORFULLSCALE | "0"-"1" | BasePressureSensorFullScale |
 | SENSORENABLETXMODE | "0"-"3" | BaseSensorEnableTxMode |

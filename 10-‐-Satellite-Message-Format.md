@@ -12,9 +12,9 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 
 | Type ID | Binary | Name | Modulation | Max Bits | When Used |
 |---------|--------|------|------------|----------|-----------|
-| 0 | `000` | [GNSS Long](#11---gnss-long-packet-multi-fix) | LDA2 | 168 | Multiple GPS fixes (depth pile) |
-| 1 | `001` | [GNSS Short](#12---gnss-short-packet-single-fix) | LDK | 97 | Single GPS fix + heading + altitude |
-| 2 | `010` | [Sensor](#13---sensor-packet-gnss--sensors) | LDA2 | 192 | GPS + environmental sensors (LinkIt generic) |
+| 0 | `000` | [GNSS Short](#11---short-packet-gnss-single-fix) | LDK | 96 | Single GPS fix + heading + altitude |
+| 1 | `001` | [Sensor](#13---sensor-packet-gnss--sensors) | LDA2 | 192 | GPS + environmental sensors (LinkIt generic) |
+| 2 | `010` | [Fastloc](#18---fastloc-packet-degraded-gnss) | LDA2 | 192 | Degraded GPS fix + quality metadata (`GNP45=1`) |
 | 3 | `011` | [Doppler](#14---doppler-packet-no-gnss) | VLDA4 | 24 | No GPS, battery only |
 | 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 181 | RSPB: GPS + all sensors + AXL XYZ + mortality |
 | 5 | `101` | [RSPB Short](#16---rspb-short-packet) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
@@ -430,6 +430,120 @@ Used in:
 | 8 | 7 | Battery voltage | `(voltage_mV - 2700) / 20` |
 | 15 | 1 | Low battery | 1 = low battery |
 | 16 | 8 | CRC8 | Added by satellite module |
+
+---
+
+## 1.8 - Fastloc Packet (Degraded GNSS)
+
+**Type ID: 2 (`010`). 192 bits / 24 bytes (LDA2).** Sent when `GNP45=1` (GNSS_FASTLOC_ENABLE) and the GPS obtained a 2D/3D fix that failed quality filters (hAcc or hDOP too high). Contains the same position data as a normal GPS packet plus quality metadata so the receiver can assess fix reliability.
+
+### When is it sent?
+
+- GNSS acquisition timeout expires (`GNP05` or `GNP09`)
+- GPS obtained at least one 2D or 3D fix during the session
+- That fix failed the hAcc filter (`GNP21`) or hDOP filter (`GNP03`)
+- `GNP45 = 1` (Fastloc enabled)
+
+If multiple degraded fixes were obtained, the one with the **lowest hAcc** (best accuracy) is selected.
+
+### Bit Layout
+
+| Bit Offset | Width | Field | Encoding |
+|------------|-------|-------|----------|
+| 0 | 3 | Header | `0b010` (type 2) |
+| 3 | 5 | Day | Day of month (1-31) |
+| 8 | 5 | Hour | Hour (0-23) |
+| 13 | 6 | Minute | Minute (0-59) |
+| 19 | 21 | Latitude | See GPS Encoding |
+| 40 | 22 | Longitude | See GPS Encoding |
+| 62 | 7 | Speed | `(ground_speed_m_s * 3600) / 2000000` |
+| 69 | 8 | Heading | `heading_degrees / 1.42` |
+| 77 | 8 | Altitude | `altitude_mm / (1000 * 40)`. 255 = no 3D fix |
+| 85 | 7 | Battery | `(voltage_mV - 2700) / 20` |
+| 92 | 1 | Low battery | 1 = battery below threshold |
+| **93** | **2** | **Fix type** | 0=none, 1=dead reckoning, 2=2D, 3=3D |
+| **95** | **4** | **Num satellites** | 0-15 (capped) |
+| **99** | **16** | **hAcc (m)** | Horizontal accuracy in meters (0-65535) |
+| **115** | **16** | **vAcc (m)** | Vertical accuracy in meters (0-65535) |
+| **131** | **8** | **pDOP x10** | Position DOP × 10 (0-25.5) |
+| **139** | **8** | **hDOP x10** | Horizontal DOP × 10 (0-25.5) |
+| **147** | **10** | **GPS on time (s)** | Seconds GPS was powered (0-1023) |
+| 157 | 35 | *(reserved)* | Zero-filled for future use |
+
+**Total: 192 bits / 24 bytes**
+
+### Decoding Example (Python)
+
+```python
+def decode_fastloc_packet(data: bytes):
+    """Decode a 24-byte Argos fastloc packet (192 bits)."""
+    bits = int.from_bytes(data, 'big')
+    total = 192
+
+    def extract(offset, width):
+        return (bits >> (total - offset - width)) & ((1 << width) - 1)
+
+    header    = extract(0, 3)      # Should be 0b010
+    day       = extract(3, 5)
+    hour      = extract(8, 5)
+    minute    = extract(13, 6)
+    lat_raw   = extract(19, 21)
+    lon_raw   = extract(40, 22)
+    speed_r   = extract(62, 7)
+    heading_r = extract(69, 8)
+    alt_raw   = extract(77, 8)
+    batt_raw  = extract(85, 7)
+    low_batt  = extract(92, 1)
+    fix_type  = extract(93, 2)
+    num_sv    = extract(95, 4)
+    hAcc_m    = extract(99, 16)
+    vAcc_m    = extract(115, 16)
+    pdop_x10  = extract(131, 8)
+    hdop_x10  = extract(139, 8)
+    ontime_s  = extract(147, 10)
+
+    # Decode GPS coordinates
+    if lat_raw & (1 << 20):
+        lat = -((lat_raw & 0xFFFFF) / 10000.0)
+    else:
+        lat = lat_raw / 10000.0
+
+    if lon_raw & (1 << 21):
+        lon = -((lon_raw & 0x1FFFFF) / 10000.0)
+    else:
+        lon = lon_raw / 10000.0
+
+    valid = not (lat_raw == 0x1FFFFF and lon_raw == 0x3FFFFF)
+
+    return {
+        'type': 'fastloc',
+        'day': day, 'hour': hour, 'minute': minute,
+        'latitude': lat if valid else None,
+        'longitude': lon if valid else None,
+        'speed_m_s': speed_r * 2000000 / 3600 / 1000,
+        'heading_deg': heading_r * 1.42,
+        'altitude_m': alt_raw * 40 if alt_raw != 255 else None,
+        'battery_mV': batt_raw * 20 + 2700,
+        'low_battery': bool(low_batt),
+        'fix_type': fix_type,           # 2=2D, 3=3D
+        'num_satellites': num_sv,
+        'hAcc_m': hAcc_m,              # Horizontal accuracy (meters)
+        'vAcc_m': vAcc_m,              # Vertical accuracy (meters)
+        'pDOP': pdop_x10 / 10.0,
+        'hDOP': hdop_x10 / 10.0,
+        'gps_on_time_s': ontime_s,
+        'valid': valid,
+        'degraded': True,              # Always true for fastloc
+    }
+```
+
+### Distinguishing from other packets
+
+The receiver identifies a Fastloc packet by:
+1. **Header = `010`** (3-bit type field)
+2. **Packet size = 192 bits** (LDA2 modulation)
+
+This is different from the Sensor packet (header `001`) and Short packet (header `000`).
 
 ---
 

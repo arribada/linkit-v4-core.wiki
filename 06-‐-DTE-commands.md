@@ -174,7 +174,7 @@ Error 4 (VALUE_OUT_OF_RANGE) if a value exceeds the parameter's allowed range.
 | UNP01 | UNDERWATER_EN | BOOL | 0/1 | Underwater detection enable |
 | LBP01 | LB_EN | BOOL | 0/1 | Low battery mode enable |
 | LBP02 | LB_THRESHOLD | UINT | 0-100 | Low battery threshold (%) |
-| DBP01 | DEBUG_OUTPUT_MODE | ENUM | 0-2 | 0=UART, 1=USB_CDC, 2=BLE_NUS |
+| DBP01 | DEBUG_OUTPUT_MODE | ENUM | 0-3 | 0=UART, 1=USB_CDC, 2=BLE_NUS, 3=NONE |
 
 ## STATR -- Read Status/Telemetry
 
