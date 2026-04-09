@@ -19,7 +19,7 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 | 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 181 | RSPB: GPS + all sensors + AXL XYZ + mortality |
 | 5 | `101` | [RSPB Short](#16---rspb-short-packet) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
 | 6 | `110` | [RSPB Doppler](#17---rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
-| 7 | `111` | *(reserved)* | - | - | Future use |
+| 7 | `111` | [CloudLocate](#19---cloudlocate-packet-raw-gnss-measurements) | LDK/LDA2 | 128/192 | Raw GNSS measurement blob for cloud positioning (`GNP45=2`) |
 
 **Modulation sizes:** VLDA4 = 24 bits (3 bytes), LDK = 128 bits (16 bytes), LDA2 = 192 bits (24 bytes).
 
@@ -435,14 +435,14 @@ Used in:
 
 ## 1.8 - Fastloc Packet (Degraded GNSS)
 
-**Type ID: 2 (`010`). 192 bits / 24 bytes (LDA2).** Sent when `GNP45=1` (GNSS_FASTLOC_ENABLE) and the GPS obtained a 2D/3D fix that failed quality filters (hAcc or hDOP too high). Contains the same position data as a normal GPS packet plus quality metadata so the receiver can assess fix reliability.
+**Type ID: 2 (`010`). 192 bits / 24 bytes (LDA2).** Sent when `GNP45=1` (GNSS_FASTLOC_MODE=DEGRADED_PVT) and the GPS obtained a 2D/3D fix that failed quality filters (hAcc or hDOP too high). Contains the same position data as a normal GPS packet plus quality metadata so the receiver can assess fix reliability.
 
 ### When is it sent?
 
 - GNSS acquisition timeout expires (`GNP05` or `GNP09`)
 - GPS obtained at least one 2D or 3D fix during the session
 - That fix failed the hAcc filter (`GNP21`) or hDOP filter (`GNP03`)
-- `GNP45 = 1` (Fastloc enabled)
+- `GNP45 >= 1` (GNSS_FASTLOC_MODE = DEGRADED_PVT or CLOUDLOCATE)
 
 If multiple degraded fixes were obtained, the one with the **lowest hAcc** (best accuracy) is selected.
 
@@ -745,6 +745,137 @@ else:
 
 ---
 
+## 1.9 - CloudLocate Packet (Raw GNSS Measurements)
+
+**Type ID: 7 (`111`). Variable size (128 or 192 bits).** Sent when `GNP45=2` (GNSS_FASTLOC_MODE=CLOUDLOCATE). Instead of computing a position on-device, the tracker captures a raw GNSS measurement snapshot from the u-blox M10 and transmits it as an opaque blob. The u-blox CloudLocate cloud service resolves the position server-side.
+
+### Parameters
+
+| DTE Code | Name | Values | Description |
+|----------|------|--------|-------------|
+| GNP45 | GNSS_FASTLOC_MODE | 0=OFF, 1=DEGRADED_PVT, **2=CLOUDLOCATE** | Fastloc strategy |
+| GNP46 | GNSS_CLOUDLOCATE_FORMAT | **0=MEASC12**, 1=MEAS20, 2=MEAS50 | Raw measurement format |
+| GNP31 | GNSS_TOKEN | string | u-blox CloudLocate API authentication token |
+
+### Format Constraints
+
+| Format | Size | Argos VLDA4 | Argos LDK | Argos LDA2 | LoRa |
+|--------|------|-------------|-----------|------------|------|
+| MEASC12 | 12B | No | **Yes** | **Yes** | **Yes** |
+| MEAS20 | 20B | No | No | **Yes** | **Yes** |
+| MEAS50 | 50B | No | No | No | **Yes** (LoRa only) |
+
+- **MEASC12** (12 bytes): Most compact. Requires a position hint (last known location) for the CloudLocate API. Compatible with sensor messages on Argos (93 bits remaining).
+- **MEAS20** (20 bytes): Autonomous (no position hint needed). Dedicated packet, no sensor data on Argos.
+- **MEAS50** (50 bytes): LoRa only. Highest accuracy. Automatically falls back to MEAS20 on Argos.
+
+### Bit Layout — MEASC12 Format (LDK, 128 bits)
+
+| Bit Offset | Width | Field | Notes |
+|------------|-------|-------|-------|
+| 0 | 3 | Header | `0b111` (type 7 = CloudLocate) |
+| 3 | 2 | Format | `00` = MEASC12 |
+| 5 | 96 | MEASC12 blob | 12 bytes opaque u-blox data |
+| 101 | 7 | Battery | `(voltage_mV - 2700) / 20` |
+| 108 | 1 | Low battery | 1 = below threshold |
+| 109 | 19 | *(reserved)* | Zero-filled |
+
+**Total: 128 bits / 16 bytes (LDK modulation)**
+
+### Bit Layout — MEAS20 Format (LDA2, 192 bits)
+
+| Bit Offset | Width | Field | Notes |
+|------------|-------|-------|-------|
+| 0 | 3 | Header | `0b111` (type 7 = CloudLocate) |
+| 3 | 2 | Format | `01` = MEAS20 |
+| 5 | 160 | MEAS20 blob | 20 bytes opaque u-blox data |
+| 165 | 7 | Battery | `(voltage_mV - 2700) / 20` |
+| 172 | 1 | Low battery | 1 = below threshold |
+| 173 | 19 | *(reserved)* | Zero-filled |
+
+**Total: 192 bits / 24 bytes (LDA2 modulation)**
+
+### Decoding Example (Python)
+
+```python
+import base64
+
+def decode_cloudlocate_packet(data: bytes):
+    """Decode an Argos CloudLocate packet (128 or 192 bits)."""
+    bits = int.from_bytes(data, 'big')
+    total = len(data) * 8
+
+    def extract(offset, width):
+        return (bits >> (total - offset - width)) & ((1 << width) - 1)
+
+    header    = extract(0, 3)   # Should be 0b111
+    format_id = extract(3, 2)   # 0=MEASC12, 1=MEAS20
+
+    if format_id == 0:
+        blob_bytes = 12
+    elif format_id == 1:
+        blob_bytes = 20
+    else:
+        raise ValueError(f"Unknown CloudLocate format: {format_id}")
+
+    # Extract blob as bytes
+    blob_start_bit = 5
+    blob = bytearray()
+    for i in range(blob_bytes):
+        blob.append(extract(blob_start_bit + i * 8, 8))
+
+    batt_offset = blob_start_bit + blob_bytes * 8
+    batt_raw  = extract(batt_offset, 7)
+    low_batt  = extract(batt_offset + 7, 1)
+
+    return {
+        'type': 'cloudlocate',
+        'format': ['MEASC12', 'MEAS20', 'MEAS50'][format_id],
+        'blob_base64': base64.b64encode(bytes(blob)).decode(),
+        'blob_hex': blob.hex(),
+        'battery_mV': batt_raw * 20 + 2700,
+        'low_battery': bool(low_batt),
+    }
+```
+
+### Cloud Resolution
+
+The raw blob must be sent to the u-blox CloudLocate API for position resolution:
+
+```
+POST https://locationapi.services.u-blox.com/v1/unipos/s2s/location/get
+Authorization: Bearer <GNP31 token>
+Content-Type: application/json
+
+{
+    "GNSSMeasurements": "<base64-encoded blob>",
+    "DateTime": "<ISO8601 timestamp of satellite reception>"
+}
+```
+
+For MEASC12 format, also provide the approximate position (last known location):
+```json
+{
+    "GNSSMeasurements": "<base64>",
+    "DateTime": "<ISO8601>",
+    "ApproximateLocation": { "Lat": 48.12, "Lon": -1.45 }
+}
+```
+
+The API returns: `{"Location": {"Lat": 48.123, "Lon": -1.456, "Unc68": 50.0}}`
+
+### Sensor Data Compatibility
+
+| Format | Sensor data in Argos packet? | Sensor data in LoRa packet? |
+|--------|-----------------------------|-----------------------------|
+| MEASC12 | **Yes** (93 bits available) | **Yes** |
+| MEAS20 | No (29 bits — battery only) | **Yes** |
+| MEAS50 | N/A (Argos incompatible) | **Yes** |
+
+When sensor data is not available in the packet, a `DEBUG_WARN` is emitted at boot.
+
+---
+
 # 2 - LoRa Message Types
 
 LoRa packets follow a similar structure but with differences to leverage the higher bandwidth and bidirectional capability of LoRaWAN.
@@ -753,7 +884,7 @@ All LoRa packets share a **12-bit common header**:
 
 | Bit Offset | Width | Field | Values |
 |------------|-------|-------|--------|
-| 0 | 2 | Packet type | `00`=GPS Single, `01`=GPS Multi, `10`=Sensor, `11`=Status |
+| 0 | 3 | Packet type | `000`=GPS Single, `001`=GPS Multi, `010`=Sensor, `011`=Status, `100`=CloudLocate |
 | 2 | 3 | Flags | bit2=out_of_zone, bit1=low_battery, bit0=valid |
 | 5 | 7 | Battery voltage | `(mV - 2700) / 20` |
 
@@ -827,6 +958,22 @@ Minimal heartbeat packet: header only (12 bits / 2 bytes). Sent when no GPS or s
 | 0 | 2 | Type = `0b11` |
 | 2 | 3 | Flags |
 | 5 | 7 | Battery voltage |
+
+## 2.5 - CloudLocate (`0b100`)
+
+Raw GNSS measurement snapshot for cloud-based positioning. Sent when `GNP45=2` (CLOUDLOCATE).
+
+| Bit Offset | Width | Field | Notes |
+|------------|-------|-------|-------|
+| 0 | 3 | Packet type | `0b100` = CloudLocate |
+| 3 | 2 | Format | `00`=MEASC12, `01`=MEAS20, `10`=MEAS50 |
+| 5 | 4 | Flags | out_of_zone, low_battery, valid, reserved |
+| 9 | 7 | Battery voltage | `(mV - 2700) / 20` |
+| 16 | N | Blob | 96 bits (MEASC12), 160 bits (MEAS20), 400 bits (MEAS50) |
+
+**Sizes:** MEASC12 = 14 bytes, MEAS20 = 22 bytes, MEAS50 = 53 bytes.
+
+The blob is opaque and must be forwarded to the u-blox CloudLocate API for position resolution (same as Argos, see [section 1.9](#19---cloudlocate-packet-raw-gnss-measurements)).
 
 ---
 

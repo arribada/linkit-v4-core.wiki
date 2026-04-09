@@ -185,11 +185,12 @@ To compute the value: **add the decimal values** of each constellation you want 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
 | GNP44 | GNSS_ANO_STALE_DAYS | 0-365 | 5 | **AssistNow Offline (ANO) staleness threshold in days.** ANO data older than this is considered stale — the receiver falls back to cold start timeout instead of warm start. **0 = never discard** (use ANO regardless of age). 5 days is aggressive but ensures fresh orbital data for marine deployments where timing matters. Increase to 14-25 days if BLE updates are infrequent. |
-| GNP45 | GNSS_FASTLOC_ENABLE | BOOL | false | **Enable Fastloc (degraded GPS fix).** When enabled, if the GPS module obtains a 2D or 3D fix that fails the quality filters (hAcc or hDOP above threshold), the best such fix is stored and transmitted at timeout instead of reporting "no fix". The transmitted packet uses a dedicated [Fastloc message format](#18---fastloc-packet-degraded-gnss) with quality metadata (hAcc, vAcc, pDOP, hDOP, fixType, numSV). **Off by default** — enable for deployments where any position is better than no position (dense forest, rough seas, limited surface time). |
+| GNP45 | GNSS_FASTLOC_MODE | UINT (0-2) | 0 | **Fastloc mode.** `0`=OFF (no fallback), `1`=DEGRADED_PVT (send degraded GPS fix — ex-fastloc), `2`=CLOUDLOCATE (send raw GNSS measurement snapshot for cloud positioning). See [Satellite Message Format](10-%E2%80%90-Satellite-Message-Format). **Rétrocompatible:** ancien `false`=0, `true`=1. |
+| GNP46 | GNSS_CLOUDLOCATE_FORMAT | UINT (0-2) | 0 | **CloudLocate measurement format** (only when GNP45=2). `0`=MEASC12 (12B, needs position hint, compatible with sensor messages), `1`=MEAS20 (20B, autonomous, LDA2 only on Argos), `2`=MEAS50 (50B, LoRa only). MEAS50 on Argos board automatically falls back to MEAS20. |
 
 ### Fastloc Algorithm
 
-When `GNP45=1` and the GNSS acquisition timeout expires without a fix passing quality filters:
+When `GNP45>=1` and the GNSS acquisition timeout expires without a fix passing quality filters:
 
 1. During acquisition, every NAV-PVT report with a valid 2D/3D fix (but failing hAcc or hDOP filter) is evaluated
 2. The fix with the **lowest hAcc** (best horizontal accuracy) is stored as the "degraded PVT"
@@ -203,6 +204,23 @@ When `GNP45=1` and the GNSS acquisition timeout expires without a fix passing qu
 - Fastloc does **not** set the "first fix found" flag — cold start timeout continues to be used on subsequent sessions
 - Fastloc does **not** update the pass prediction scheduler position — avoids corrupting Argos pass scheduling with inaccurate coordinates
 - Fastloc does **not** end the Doppler burst phase in SURFACING_BURST mode — satellite Doppler may compute a better position
+
+### CloudLocate Algorithm
+
+When `GNP45=2` (CLOUDLOCATE), the M10 receiver captures raw GNSS measurement snapshots (MEASC12/MEAS20/MEAS50) alongside normal PVT acquisition:
+
+1. At `power_on()`, RXM-MEASC12/MEAS20/MEAS50 messages are enabled on the M10 UART
+2. The M10 outputs raw measurement snapshots periodically while navigation runs
+3. If a valid PVT fix is obtained → normal fix is used (CloudLocate data discarded)
+4. If timeout without valid fix and raw measurements are available:
+   - CloudLocate takes **priority** over DEGRADED_PVT
+   - The latest raw blob is stored in the depth pile (overlaid on unused position fields)
+   - TX service sends a CloudLocate packet (type 7 Argos, type 4 LoRa)
+5. During surfacing burst: **progressive CloudLocate** — from the 2nd Doppler ping onwards, if raw data is available, a CloudLocate packet is sent instead of Doppler
+
+**Sensor data:** When using MEASC12 format, sensor data can be included in the CloudLocate packet (93 bits available). With MEAS20/MEAS50, sensor data is not included (dedicated packet). A warning is logged at boot when sensor messages are impacted.
+
+**Depth pile:** CloudLocate entries are stored with `event_type=CLOUDLOCATE`. If a real FIX arrives later, it takes priority over the CloudLocate entry.
 
 ---
 
