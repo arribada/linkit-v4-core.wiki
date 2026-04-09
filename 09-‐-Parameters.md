@@ -35,7 +35,7 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Values | Description |
 |-----|------|--------|-------------|
-| ARP01 | ARGOS_MODE | OFF=0, PP=1, LEGACY=2, DUTY=3, DOPPLER=4 | **Argos transmission mode.** Determines how the device schedules satellite transmissions. **PASS_PREDICTION (1)**: Uses AOP satellite pass data to transmit only when a satellite is overhead — most power-efficient but requires valid AOP data. **LEGACY (2)**: Transmits at fixed intervals regardless of satellite positions — simple but wastes power on transmissions with no satellite overhead. **DUTY_CYCLE (3)**: Transmits during configurable time windows (24-bit mask, one bit per hour). **DOPPLER (4)**: Minimal 3-byte packets for Doppler-based positioning — no GPS data, satellites estimate position from frequency shift. Used in low battery mode. |
+| ARP01 | ARGOS_MODE | OFF=0, PP=1, LEGACY=2, DUTY=3, DOPPLER=4, SURFACING_BURST=5 | **Argos transmission mode.** Determines how the device schedules satellite transmissions. **PASS_PREDICTION (1)**: Uses AOP satellite pass data to transmit only when a satellite is overhead — most power-efficient but requires valid AOP data. **LEGACY (2)**: Transmits at fixed intervals regardless of satellite positions — simple but wastes power on transmissions with no satellite overhead. **DUTY_CYCLE (3)**: Transmits during configurable time windows (24-bit mask, one bit per hour). **DOPPLER (4)**: Minimal 3-byte packets for Doppler-based positioning — no GPS data, satellites estimate position from frequency shift. Used in low battery mode. **SURFACING_BURST (5)**: Doppler burst on surface detection, then GNSS TX when fix available. See [Linkit UW Behavior](11-%E2%80%90-Linkit-UW-Behavior) and [Argos TX Modes](14-%E2%80%90-Argos-TX-Modes). |
 
 ## Transmission Timing
 
@@ -462,7 +462,7 @@ These parameters are only active on `EXTERNAL_WAKEUP` builds (RSPB). They contro
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| DBP01 | DEBUG_OUTPUT_MODE | USB_CDC (1) | **Debug log output interface.** **UART (0)**: Debug output on the J3 UART connector at 460800 baud. Default for RSPB (no USB). Requires a USB-to-UART adapter. **USB_CDC (1)**: Debug output on the USB connector as a virtual serial port. Default for LinkIt V4 (KIM, SMD, LoRa). Connect at 115200 baud 8N1. **BLE_NUS (2)**: Debug output over Bluetooth (Nordic UART Service). Available on all boards. Use nRF Connect app or `pylinkit --log`. **NONE (3)**: No debug output — **recommended for field deployment**. Disables UART/USB/BLE debug output to reduce idle power from ~1.9mA to ~10µA. The internal `system.log` continues to record all INFO/WARN/ERROR messages and can be retrieved via BLE in configuration mode. |
+| DBP01 | DEBUG_OUTPUT_MODE | USB_CDC (1) | **Debug log output interface.** **UART (0)**: Debug output on the J3 UART connector at 460800 baud. Default for RSPB (no USB). Requires a USB-to-UART adapter. **USB_CDC (1)**: Debug output on the USB connector as a virtual serial port. Default for LinkIt V4 (KIM, SMD, LoRa). Connect at 115200 baud 8N1. **BLE_NUS (2)**: Debug output over Bluetooth (Nordic UART Service). Available on all boards. Use nRF Connect app or `pylinkit --log`. **NONE (3)**: No debug output — **recommended for field deployment**. UART/USB/BLE debug init is skipped entirely (`console_log = nullptr`), reducing idle power from ~1.9mA to ~10µA. `system.log` flash filesystem logging is unaffected and can be retrieved via BLE in configuration mode. |
 
 ---
 
@@ -515,7 +515,7 @@ Parameters specific to the SMD satellite module hardware (`ARGOS_SMD=ON` builds 
 
 | Key | Name | Default | Range | Description |
 |-----|------|---------|-------|-------------|
-| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **SMD low-power mode bitmap.** Controls STM32WL sleep modes during idle waits between TX within a session. Bitmap: 0x01=NONE, 0x02=SLEEP, 0x04=STOP, 0x08=STANDBY, 0x10=SHUTDOWN. Written via SPI at every boot (RAM-only register, lost on power cycle). Only sent if value != NONE. **STANDBY/SHUTDOWN (0x08/0x10) require the SAT_WKUP pin** — available on LinkIt V4 only. On boards without SAT_WKUP (RSPB), these bits are automatically masked. Default 0x01 (NONE) is recommended. Use 0x04 (STOP) to reduce idle current on long inter-TX intervals. |
+| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **NOT IMPLEMENTED.** Parameter exists at slot 213 but is hidden (readable=false, writable=false). The `write_lpm()` SPI command is commented out in `smd_sat.cpp`. Since the SMD module is fully powered off between TX sessions, LPM would only be useful if the SMD stayed powered during idle — which is not the current design. Kept as a placeholder for future use. |
 
 ### SPI / UART Commands
 

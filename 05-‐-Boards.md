@@ -100,7 +100,7 @@ The SMD module uses a framed protocol with:
 
 ## SMD Credentials
 
-Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via `PARMW` or `SMDCD`, and automatically pushed to the SMD hardware at the next power-on (dirty flag mechanism).
+Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via `PARMW` or `SMDCD`, and automatically pushed to the SMD hardware at the next power-on via the **dirty flag mechanism**: credentials are written once at first boot (`m_credentials_dirty` flag set on init), then cleared after write. The flag is re-set whenever `ARGOS_HEXID`, `ARGOS_SECKEY`, or `ARGOS_RADIOCONF` are changed via DTE. This avoids redundant flash writes on every TX cycle.
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
@@ -129,7 +129,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smds
 | SATTX | Manual Argos satellite transmission |
 | SATDP | Start periodic Doppler TX calibration |
 | PASPW | Write pass prediction (AOP) data |
-| SMDDFU | SMD module firmware update (DFU over SPI) |
+| SMDDFU | SMD module firmware update (DFU over SPI). After DFU, a 3s LED feedback is shown (green=success, red=failure) via `led_handle::dispatch`, then LED restores to BLE connected state (blue). |
 | SMDTST | SMD SPI connectivity test |
 | SMDCD | Write SMD credentials to config store (auto-written to hardware at next TX) |
 
@@ -316,6 +316,14 @@ The RSPB uses a TPL5111 external timer for ultra-low-power duty cycling:
 4. Applying a magnet during a modulo-skip overrides the skip (allows configuration access)
 
 **Effective duty cycle** = `WAKEUP_PERIOD` x `BOOT_COUNTER_MODULO` (default: 6300s x 2 = **3.5 hours**).
+
+## Power Management
+
+The RSPB board has specific power rail behavior:
+
+- **SENSORS_PWR_PIN** is always ON at boot on RSPB. This is required because I2C pull-ups (R21/R24) are connected to the DCDC_3V3 rail controlled by this pin — without it, I2C communication with sensors fails. (FIXME: hardware workaround needed in future revisions to allow fully cutting sensor power.)
+- **POWER_CONTROL_PIN** controls the main board power rail (not just the SMD module). In `enter_deep_idle()`, this pin is driven LOW to cut the rail, and `exit_deep_idle()` restores it. This is used during deep idle between TPL5111 wakeups to minimize quiescent current.
+- **VPA_EN** (SMD voltage power amplifier enable): properly managed with `drive_low()` when the SMD is powered off and `release_to_highz()` when the SMD is powered on. This prevents current leakage through the PA supply when idle.
 
 ## Pseudo-RTC
 

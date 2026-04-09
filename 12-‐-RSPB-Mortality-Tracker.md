@@ -695,6 +695,18 @@ Check in response:
 
 ---
 
+# RSPB Power Management
+
+The RSPB board has specific power rail behavior distinct from LinkIt V4:
+
+- **SENSORS_PWR_PIN** is always ON at boot. The I2C pull-ups (R21, R24) are connected to the DCDC_3V3 rail controlled by this pin — cutting it would disable I2C communication with all sensors. (FIXME: future HW revision should route pull-ups to an always-on rail.)
+- **POWER_CONTROL_PIN** controls the main board power rail (SMD, sensors, peripherals). During deep idle (`enter_deep_idle()` in `nrf_pmu.cpp`), this pin is driven LOW to cut the rail. On wake (`exit_deep_idle()`), it is restored HIGH. This provides the lowest quiescent current between TPL5111 wakeups.
+- **VPA_EN** (SMD voltage power amplifier): driven LOW when the SMD is powered off to prevent leakage; released to high-impedance when the SMD is powered on so the PA supply operates normally.
+- **Deep idle** (`enter_deep_idle()` / `exit_deep_idle()` in `nrf_pmu.cpp`): cuts the POWER_CONTROL_PIN rail, puts unused GPIOs in safe state, and enters System OFF. On TPL5111 wakeup, `exit_deep_idle()` restores the rail before any peripheral access.
+
+
+---
+
 # Estimated Energy Budget (RSPB Deployment)
 
 | Phase | Duration | Current | Energy per cycle |

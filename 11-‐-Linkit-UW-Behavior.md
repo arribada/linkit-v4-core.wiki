@@ -97,6 +97,7 @@ The cooldown is a two-step process: **arm** then **activate**.
 
 - `MIN_SURFACE_CYCLE_INTERVAL_S = 0` disables cooldown entirely (legacy behavior)
 - **Default: 2700s (45 min)** — recommended for sea turtle deployments
+- **Cooldown triggers on any TX** during the surfacing burst (Doppler or GNSS), not just GPS-bearing TX. Aborted cycles (e.g., turtle dives before GNSS fix, only Doppler sent) also trigger cooldown.
 - **Passive surfacings** are counted and logged via `ServiceManager::notify_passive_surfacing()`
 
 ### Persistence
@@ -596,4 +597,4 @@ When `LED_MODE=OFF`, no LED fires on state transitions. The SWS Test Mode (`SWST
 
 ---
 
-*Last updated: 2026-03-29*
+*Last updated: 2026-03-30*
