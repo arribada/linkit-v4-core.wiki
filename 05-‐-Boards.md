@@ -21,6 +21,82 @@ All boards share the same nRF52840 MCU, u-blox M10Q GNSS, and SoftDevice S140 v7
 
 For build and flash instructions, see [Building](https://github.com/arribada/linkit-v4-core/wiki/03-%E2%80%90-Building) and [Programming](https://github.com/arribada/linkit-v4-core/wiki/04-%E2%80%90-Programming).
 
+## Power-Down Behavior
+
+The power-down mechanism differs significantly between LinkIt V4 and RSPB. Understanding this is critical for battery lifetime estimation and deployment procedures.
+
+### Power-Down Comparison
+
+| | **LinkIt V4 (KIM/SMD/LoRa)** | **RSPB** |
+|---|---|---|
+| **Mechanism** | Pseudo power-off (System OFF) | Real power-off (TPL5111) |
+| **Define** | `PSEUDO_POWER_OFF` | `EXTERNAL_WAKEUP` |
+| **Power control** | `POWER_CONTROL_PIN` has hardware pull-up — nRF cannot cut its own supply | `POWER_CONTROL_PIN` drives SMD board rail, `MCU_DONE_PIN` signals TPL5111 |
+| **Sleep current** | ~0.4 µA (nRF52840 System OFF) | ~0.1 µA (TPL5111 cuts all power) |
+| **Wakeup source** | Reed switch GPIO SENSE (magnet) | TPL5111 timer (periodic) or reed switch |
+| **RAM state** | Lost (full reboot on wake) | Lost (full reboot on wake) |
+| **VSYS at sleep** | 1.8V (VSYS_SEL LOW) | N/A (power cut entirely) |
+
+### LinkIt V4 — Pseudo Power-Off Sequence
+
+The `POWER_CONTROL_PIN` has a hardware pull-up on the PCB, so the nRF52840 cannot cut its own supply by driving the pin LOW. Instead, the firmware enters nRF52840 **System OFF** mode directly:
+
+```
+PMU::powerdown()
+  1. Save cooldown state + RTC to flash
+  2. Shut down ALL peripherals:
+     - LEDs OFF
+     - SENSORS_PWR OFF
+     - GPS OFF + held in reset
+     - SAT module OFF + held in reset + VPA LOW
+     - SWS OFF
+  3. VSYS_SEL → 1.8V (reduces DCDC quiescent)
+  4. Configure reed switch pin as SENSE HIGH (wakeup source)
+  5. sd_power_system_off()
+     → nRF52840 enters System OFF (~0.4 µA)
+     → All RAM lost, all peripherals off
+     → Only SENSE pin and RTC (if configured) remain active
+
+  [Magnet applied → reed switch pin goes HIGH]
+  6. nRF52840 wakes up → full POR reset
+  7. Boot sequence starts → reed switch 3s hold required to confirm
+```
+
+**Important**: System OFF mode loses ALL RAM content. The noinit section, nRF registers, and SoftDevice state are all cleared. The firmware boots fresh as if from a power-on reset, but `RESETREAS` shows GPIO wakeup instead of POR.
+
+### RSPB — Real Power-Off Sequence (TPL5111)
+
+The RSPB uses a TPL5111 external timer that periodically wakes the device and cuts power when done. The `POWER_CONTROL_PIN` controls the SMD satellite module board power rail (separate from the nRF rail):
+
+```
+PMU::powerdown()
+  1. Save cooldown state + RTC to flash
+  2. Shut down ALL peripherals (same as LinkIt V4)
+  3. GPIOPins::clear(POWER_CONTROL_PIN)
+     → Cuts SMD board power rail (STM32WL, PA, TCXO)
+     → Wait 1000ms for power rail to collapse
+  4. GPIOPins::set(MCU_DONE_PIN) → pulse 100ms
+     → TPL5111 sees MCU_DONE → cuts main power to nRF52840
+     → Device is completely off (~0.1 µA, only TPL5111 timer running)
+
+  [TPL5111 timer expires after WAKEUP_PERIOD]
+  5. TPL5111 asserts DONE → nRF52840 power restored
+  6. Full POR reset → boot sequence
+  7. Boot counter check (BOOT_COUNTER_MODULO) → run or powerdown again
+```
+
+**Important**: The TPL5111 cuts ALL power including the nRF52840. This is a true power-off, not a sleep mode. The `WAKEUP_PERIOD` parameter (default 6300s = 1.75h) controls the TPL5111 timer interval. The `BOOT_COUNTER_MODULO` parameter allows skipping boots to save battery (e.g., modulo=2 means TX every 2nd wakeup = every 3.5h).
+
+### When is powerdown() called?
+
+| Trigger | Path | Both boards |
+|---------|------|-------------|
+| Magnet long hold (6s) → confirm | OffState → `PMU::powerdown()` | Yes |
+| Battery critical | BatteryCriticalState → `PMU::powerdown()` | Yes |
+| BLE inactivity timeout (20 min) | ConfigurationState → OffState → `PMU::powerdown()` | Yes |
+| Session TX limit reached | ArgosTxService → `PMU::powerdown()` | Yes |
+| Boot counter check (skip this boot) | main.cpp → `PMU::powerdown()` | RSPB only |
+
 ---
 
 # LinkIt V4 KIM
