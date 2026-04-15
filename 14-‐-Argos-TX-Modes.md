@@ -196,32 +196,170 @@ Minimal 3-byte packets. No GPS data — Kineis estimates position from Doppler f
 
 ## Mode 5: SURFACING_BURST
 
-The most advanced mode for marine animals with brief surfacings. See [Linkit UW Behavior](11-‐-Linkit-UW-Behavior) for the full state machine, timelines, and configuration examples.
+The most advanced mode for marine animals with brief surfacings. Designed for sea turtles, cetaceans, and other marine species that surface briefly and unpredictably.
+
+### Complete Flow
 
 ```
-SURFACE ──> Phase 1: Doppler burst ──> GNSS fix? ──> Phase 2: GNSS TX ──> DIVE
-            (progressive intervals)     YES ↗         (TR_NOM interval)
-                                        NO  ↘ wait... or dive aborts
+SURFACE DETECTED (SWS)
+  │
+  ╔══════════════════════════════════════════════════════════╗
+  ║  PHASE 1: DOPPLER BURST                                  ║
+  ║  Immediate satellite contact for Doppler positioning      ║
+  ╚══════════════════════════════════════════════════════════╝
+  │
+  ├─ Tick #1 (immediate): Doppler VLDA4 (24 bits, battery only)
+  │   → TCXO warmup skipped for fastest first contact
+  │   → Satellite estimates position from frequency shift (~5-10 km)
+  │
+  ├─ Tick #2+: depends on GNSS_FASTLOC_MODE (GNP45)
+  │   │
+  │   ├─ FASTLOC_MODE=0 (OFF):
+  │   │   → Doppler VLDA4 (same as tick #1)
+  │   │
+  │   ├─ FASTLOC_MODE=1 (DEGRADED_PVT):
+  │   │   → If GPS has a 2D/3D fix that fails quality filters:
+  │   │     send Fastloc LDA2 (192 bits, position + quality metadata)
+  │   │   → Position improves with each tick as GPS refines its fix
+  │   │   → If no degraded PVT: send Doppler VLDA4
+  │   │
+  │   └─ FASTLOC_MODE=2 (CLOUDLOCATE):
+  │       → If GPS has raw measurement snapshot:
+  │         send CloudLocate packet (MEASC12=LDK 12B or MEAS20=LDA2 20B)
+  │       → Server computes position from satellite signal snapshot
+  │       → Fallback to Degraded PVT, then Doppler if no raw measurement
+  │
+  ├─ Timing: init_s, init_s+step_s, init_s+2×step_s, ... capped at max_s
+  ├─ Limit: SURFACING_BURST_MAX_MSG ticks total (Doppler + Fastloc + CloudLocate)
+  │
+  ╔══════════════════════════════════════════════════════════╗
+  ║  GPS FIX ARRIVES (normal, passes hAcc/hDOP filters)       ║
+  ║  → STOP Phase 1 immediately                               ║
+  ║  → Switch to Phase 2                                       ║
+  ╚══════════════════════════════════════════════════════════╝
+  │
+  ╔══════════════════════════════════════════════════════════╗
+  ║  PHASE 2: GNSS TX                                         ║
+  ║  Precise position from GPS fix                             ║
+  ╚══════════════════════════════════════════════════════════╝
+  │
+  ├─ GNSS TX #1: immediate after fix
+  ├─ GNSS TX #2+: every TR_NOM seconds
+  ├─ Each fix sent NTRY_PER_MESSAGE times (via depth pile burst_counter)
+  │   → ARP19=0: send once per fix
+  │   → ARP19=3: send 3 times per fix (60s apart)
+  ├─ New GPS fix → new burst_counter (ARP19 retransmissions)
+  ├─ No more eligible fixes in depth pile → stop TX
+  │
+  ╔══════════════════════════════════════════════════════════╗
+  ║  GPS TIMEOUT (no normal fix obtained)                      ║
+  ╚══════════════════════════════════════════════════════════╝
+  │
+  ├─ FASTLOC_MODE=2: raw measurement → depth pile → CloudLocate TX
+  ├─ FASTLOC_MODE=1: degraded PVT → depth pile → Fastloc TX
+  ├─ FASTLOC_MODE=0: no fix → Doppler only
+  │
+  ╔══════════════════════════════════════════════════════════╗
+  ║  DIVE DETECTED (SWS)                                       ║
+  ║  → Everything stops immediately                            ║
+  ║  → SMD module powered off                                  ║
+  ║  → Cooldown timer starts (MIN_SURFACE_CYCLE_INTERVAL_S)    ║
+  ╚══════════════════════════════════════════════════════════╝
 ```
 
-### Quick parameter summary
+### Parameters
 
 | Parameter | DTE Key | Default | Phase | Description |
 |-----------|---------|---------|-------|-------------|
-| SURFACING_BURST_INIT_S | ARP40 | 5 | 1 | Initial Doppler delay |
-| SURFACING_BURST_STEP_S | ARP41 | 1 | 1 | Increment per Doppler |
-| SURFACING_BURST_MAX_S | ARP42 | 30 | 1 | Max Doppler interval cap |
-| SURFACING_BURST_MAX_MSG | ARP43 | 0 | 1 | Max Doppler messages (0=unlimited) |
-| TR_NOM | ARP05 | 60 | 2 | GNSS TX interval |
-| NTRY_PER_MESSAGE | ARP19 | 0 | 2 | Retries per GPS fix in depth pile |
-| MIN_SURFACE_CYCLE_INTERVAL_S | UNP20 | 2700 | — | Cooldown between cycles |
+| SURFACING_BURST_INIT_S | ARP40 | 5 | 1 | Delay before Doppler #2 (seconds) |
+| SURFACING_BURST_STEP_S | ARP41 | 1 | 1 | Increment per subsequent Doppler |
+| SURFACING_BURST_MAX_S | ARP42 | 30 | 1 | Maximum Doppler interval cap |
+| SURFACING_BURST_MAX_MSG | ARP43 | 0 | 1 | Max tick messages in Phase 1 (0=unlimited) |
+| TR_NOM | ARP05 | 60 | 2 | GNSS TX interval (seconds) |
+| NTRY_PER_MESSAGE | ARP19 | 0 | 2 | Retransmissions per GPS fix (0=once) |
+| MIN_SURFACE_CYCLE_INTERVAL_S | UNP20 | 2700 | — | Cooldown between surfacing cycles (seconds) |
+| GNSS_FASTLOC_MODE | GNP45 | 0 | 1 | 0=OFF, 1=DEGRADED_PVT, 2=CLOUDLOCATE |
+| GNSS_CLOUDLOCATE_FORMAT | GNP46 | 0 | 1 | 0=MEASC12 (12B, LDK), 1=MEAS20 (20B, LDA2) |
 
-### Key difference with other modes
+### Phase 1 tick priority
 
-- **NTRY_PER_MESSAGE is active** (not ignored) — controls how many times each GPS fix is retransmitted via the depth pile burst_counter
-- **Cooldown** applies to any TX (Doppler or GNSS), not just GPS-bearing TX
-- **TCXO warmup** is skipped on 1st TX after surfacing
-- **Adaptive modulation** (ARP54) auto-switches between VLDA4 (Doppler) and LDK (GNSS)
+At each Doppler burst tick (except tick #1 which is always Doppler), the firmware selects the best available data:
+
+```
+1. CloudLocate raw measurement (FASTLOC_MODE=2)  → LDK or LDA2
+2. Degraded PVT (FASTLOC_MODE≥1)                 → Fastloc LDA2
+3. Doppler (fallback)                             → VLDA4
+```
+
+The first available option is used. CloudLocate takes priority over Degraded PVT because the cloud server often computes a better position than the on-device degraded fix.
+
+### Two independent counters
+
+| Counter | Controls | Parameter | Scope |
+|---------|----------|-----------|-------|
+| Doppler burst count | All Phase 1 ticks (Doppler, Fastloc, CloudLocate) | ARP43 (SURFACING_BURST_MAX_MSG) | Per surfacing event |
+| Depth pile burst_counter | Phase 2 GNSS retransmissions per fix | ARP19 (NTRY_PER_MESSAGE) | Per GPS fix |
+
+These counters are **completely independent**. The Doppler burst limit does not affect GNSS TX, and vice versa.
+
+### Modulation switching
+
+With adaptive modulation (`ARP54=1`), the firmware automatically switches RCONF between modulations:
+
+| Message type | Modulation | Size | When |
+|-------------|------------|------|------|
+| Doppler | VLDA4 | 24 bits (3 bytes) | Phase 1 tick (no GPS data) |
+| Fastloc | LDA2 | 192 bits (24 bytes) | Phase 1 tick (degraded PVT) |
+| CloudLocate MEASC12 | LDK | 128 bits (16 bytes) | Phase 1 tick (raw snapshot) |
+| CloudLocate MEAS20 | LDA2 | 192 bits (24 bytes) | Phase 1 tick (raw snapshot) |
+| GNSS Short | LDK | 96 bits (12 bytes) | Phase 2 (single fix) |
+| GNSS Long | LDA2 | 224 bits (28 bytes) | Phase 2 (multi-fix depth pile) |
+| Sensor | LDA2 | ≤192 bits (24 bytes) | Phase 2 (GPS + sensors) |
+
+After each TX, the firmware pre-switches to VLDA4 so the next surfacing's first Doppler can be sent without delay. Exception: if the GPS is still acquiring with a degraded PVT (next tick will likely be Fastloc/LDA2), the pre-switch is skipped to avoid unnecessary RCONF churn.
+
+### TCXO warmup optimization
+
+| TX | TCXO warmup | Reason |
+|----|-------------|--------|
+| First TX after surfacing | **Skipped (0s)** | Fastest first satellite contact. PA boot (160ms) includes 50ms TCXO stabilization. |
+| All subsequent TX | **Config value (ARP35)** | Full warmup for optimal RF quality |
+
+### Cooldown
+
+After a successful surfacing cycle (Doppler + GNSS), the cooldown timer (`MIN_SURFACE_CYCLE_INTERVAL_S`, default 2700s = 45 min) prevents redundant TX if the animal surfaces again quickly. During cooldown:
+
+- No GPS acquisition
+- No satellite TX
+- SWS continues monitoring (to detect the next real surfacing after cooldown)
+- Passive surfacing count is incremented (telemetry)
+
+### CloudLocate details
+
+CloudLocate uses raw GNSS signal measurements captured by the u-blox M10Q, sent to a cloud server (u-blox CloudLocate / Thingstream) which computes the position using precise ephemerides.
+
+**Advantages over on-device GPS fix:**
+- Works with as few as **1-2 visible satellites** (vs 4+ for on-device)
+- Snapshot captured in **1-5 seconds** (vs 30-120s for cold start fix)
+- Server has perfect ephemeris data (no stale almanac issue)
+- Position accuracy: 10-500m depending on format and conditions
+
+**Formats:**
+
+| Format | Blob size | Satellite packet | Accuracy | Use case |
+|--------|-----------|-----------------|----------|----------|
+| MEASC12 | 12 bytes | LDK (fits in 128 bits) | ~100-500m | Argos: minimal bandwidth |
+| MEAS20 | 20 bytes | LDA2 (fits in 192 bits) | ~50-200m | Argos: better accuracy |
+| MEAS50 | 50 bytes | LoRa only | ~10-50m | LoRa: best accuracy (large payload) |
+
+**Fallback chain at GPS timeout:**
+```
+CloudLocate raw available? → YES → send raw measurement → server computes position
+                             NO ↓
+Degraded PVT available?    → YES → send degraded GPS fix → position known but imprecise
+                             NO ↓
+No data                    → send "no fix" → Doppler only on next surfacing
+```
 
 ---
 
