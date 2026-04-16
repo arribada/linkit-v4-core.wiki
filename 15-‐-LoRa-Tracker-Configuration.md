@@ -112,6 +112,65 @@ T=83.1s AT+SEND status → ❌ trop tard, tortue a replongé
 
 ---
 
+## LoRa Credential Parameters
+
+| Key | Param | Mode | Format | Length | Description |
+|-----|-------|------|--------|--------|-------------|
+| LRP01 | LORA_DEVEUI | ABP+OTAA | Hex | 16 chars | Device EUI (auto-generated from nRF52840 FICR if empty) |
+| LRP02 | LORA_APPEUI | **OTAA only** | Hex | 16 chars | Application EUI (from TTN/ChirpStack) |
+| LRP03 | LORA_APPKEY | **OTAA only** | Hex | 32 chars | Application Key (from TTN/ChirpStack) |
+| LRP04 | LORA_DEVADDR | **ABP only** | Hex | 8 chars | Device Address |
+| LRP05 | LORA_APPSKEY | **ABP only** | Hex | 32 chars | Application Session Key |
+| LRP06 | LORA_NWKSKEY | **ABP only** | Hex | 32 chars | Network Session Key |
+| LRP07 | LORA_NJM | Both | UINT | 0-1 | 0=ABP, 1=OTAA |
+
+### Credential Validation
+
+**Important:** The firmware validates credential length only at module configuration time (boot), not during PARMW. Invalid credentials (wrong length or non-hex characters) will cause a configuration error at the next boot.
+
+Use `$SATVF#000;\r` to verify that module credentials match config store values. See [SATVF](06-‐-DTE-commands#satvf----communications-credentials-verify).
+
+### ABP Credential Provisioning
+
+```bash
+# 1. Set join mode to ABP
+PARMW LRP07=0
+
+# 2. Write credentials (from TTN/ChirpStack device registration)
+PARMW LRP04=<8_hex_chars>     # DEVADDR
+PARMW LRP05=<32_hex_chars>    # APPSKEY
+PARMW LRP06=<32_hex_chars>    # NWKSKEY
+
+# 3. Reboot to apply
+RSTBW
+
+# 4. Verify credentials
+SATVF
+# Response: match=1 if DEVADDR matches module
+```
+
+### OTAA Credential Provisioning
+
+```bash
+# 1. Set join mode to OTAA
+PARMW LRP07=1
+
+# 2. Write credentials (from TTN/ChirpStack application)
+PARMW LRP02=<16_hex_chars>    # APPEUI
+PARMW LRP03=<32_hex_chars>    # APPKEY
+
+# 3. Reboot to apply
+RSTBW
+
+# 4. Verify credentials
+SATVF
+# Response: match=1 if DEVEUI + APPEUI + APPKEY match module
+```
+
+> **GUI recommendation:** Show LRP02/LRP03 fields only when LRP07=1 (OTAA). Show LRP04/LRP05/LRP06 fields only when LRP07=0 (ABP). Validate hex format and length client-side before PARMW.
+
+---
+
 ## DR Trade-offs for Turtle Deployments
 
 | DR | SF | Air Time (51B) | Range (LOS) | Max Payload | Best For |

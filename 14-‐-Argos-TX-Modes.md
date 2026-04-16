@@ -325,14 +325,37 @@ After each TX, the firmware pre-switches to VLDA4 so the next surfacing's first 
 | First TX after surfacing | **Skipped (0s)** | Fastest first satellite contact. PA boot (160ms) includes 50ms TCXO stabilization. |
 | All subsequent TX | **Config value (ARP35)** | Full warmup for optimal RF quality |
 
+### Post-burst behavior
+
+After the Doppler burst ends (max messages reached or GPS fix transitions to Phase 2):
+
+- If a **GPS fix arrives** (even after burst limit): Phase 2 GNSS TX activates immediately
+- If **depth pile exhausts** (all NTRY sent): service waits for next GPS fix or next surface event
+- If **no GPS fix and no dive**: no TX — the service is disabled until next UW→SURFACE transition
+- A **second GPS fix** after depth pile exhaustion triggers a new immediate GNSS TX with fresh NTRY counter
+
+**Key behavior:** Doppler messages are only sent during Phase 1 (reset at each surfacing). GNSS messages are sent at each GPS fix regardless of Phase 1 status. These are two independent message types with independent counters.
+
 ### Cooldown
 
 After a successful surfacing cycle (Doppler + GNSS), the cooldown timer (`MIN_SURFACE_CYCLE_INTERVAL_S`, default 2700s = 45 min) prevents redundant TX if the animal surfaces again quickly. During cooldown:
 
 - No GPS acquisition
 - No satellite TX
-- SWS continues monitoring (to detect the next real surfacing after cooldown)
+- SWS is paused to save power
 - Passive surfacing count is incremented (telemetry)
+- A wake timer fires after cooldown expires to restart SWS and services
+
+### Cooldown trigger modes
+
+| Mode | DTE Key UNP30 | Value | When cooldown arms |
+|------|---------------|-------|-------------------|
+| AT_SURFACE | 0 | Immediately on surface detection | Arms before any TX |
+| END_OF_DOPPLER | 1 | When Doppler phase ends (GPS fix or max msg) | Arms after burst |
+| AFTER_FIRST_GNSS | 2 | After first GNSS TX with GPS data | Arms after useful data sent |
+| AFTER_LAST_TX | 3 | After every TX with GPS data or during burst | Most conservative |
+
+All modes: cooldown timer **starts on the next dive** (not on arming). Checked on subsequent surfaces via `is_in_cooldown()`. If active, all services are skipped and SWS is paused until the timer expires.
 
 ### CloudLocate details
 
@@ -418,4 +441,4 @@ Is the tracker in low-battery emergency?
 
 ---
 
-*Last updated: 2026-03-30*
+*Last updated: 2026-04-16*

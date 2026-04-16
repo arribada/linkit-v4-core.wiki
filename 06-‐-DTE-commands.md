@@ -75,7 +75,7 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [SMDDFU](#smddfu----smd-satellite-dfu) | SMD module firmware update |
 | [SMDTST](#smdtst----smd-spi-test) | SMD SPI connectivity test |
 | [SMDCD](#smdcd----smd-credentials-write) | Write SMD credentials to config store |
-| [SATVF](#smdvf----smd-credentials-verify) | Verify SMD credentials (read-back from hardware) |
+| [SATVF](#satvf----communications-credentials-verify) | Verify comm module credentials (Argos or LoRa) |
 | **Sensor Commands** | |
 | [SENSR](#sensr----read-sensor-values) | Read live sensor values |
 | [SCALW](#scalw----write-sensor-calibration) | Write sensor calibration |
@@ -86,7 +86,8 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [GNSSI](#gnssi----gnss-device-info) | Read GNSS module info |
 | [GNSSA](#gnssa----gnss-almanac-status) | Read GNSS almanac status |
 | **LoRa/Bridge Commands** | |
-| [LORATX](#loratx----lora-transmission--bridge-mode) | Manual LoRa TX / bridge mode |
+| [LORATX](#loratx----lora-test-transmission) | Manual LoRa test TX |
+| [LORABR](#lorabr----lora-bridge-mode) | LoRa bridge mode (USB ↔ RAK3172 AT passthrough) |
 | [GNSSBR](#gnssbr----gnss-bridge-mode) | GNSS bridge mode (USB passthrough) |
 
 ---
@@ -469,16 +470,16 @@ Updates: `ARGOS_DECID` (IDP12), `ARGOS_HEXID` (IDT06), `ARGOS_SECKEY` (IDP13), `
 
 **Note:** When `ARGOS_ADAPTIVE_MODULATION` (ARP54) is enabled, the master RCONF (IDP14) is ignored at runtime. Instead, per-modulation RCONFs (ARP51/52/53) are used. Configure these via `PARMW`.
 
-## SATVF -- Satellite Credentials Verify
+## SATVF -- Communications Credentials Verify
 
-Read credentials back from the satellite module hardware (SMD or KIM2) and compare with config store values. Works on both SMD and KIM2 modules. Does NOT write anything.
+Read credentials back from the communication module hardware and compare with config store values. Auto-detects the module type (Argos satellite or LoRa). Does NOT write anything.
 
 ```
 $SATVF#000;\r
 → $O;SATVF#LEN;id,addr,seckey,radioconf,match\r
 ```
 
-Response fields:
+### Argos Satellite (SMD / KIM2)
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -488,7 +489,25 @@ Response fields:
 | radioconf | text | Radio config read from satellite module hardware (hex) |
 | match | uint | 1 = hardware matches config store, 0 = mismatch |
 
+Compares: `ARGOS_DECID` (IDP12) and `ARGOS_HEXID` (IDT06).
+
 If `match=0`, credentials will be synced to hardware automatically at the next TX (dirty flag mechanism).
+
+### LoRa (RAK3172)
+
+| Field | Type | Description |
+|-------|------|-------------|
+| id | uint | 0 (not applicable for LoRa) |
+| addr | uint | NJM mode (0=ABP, 1=OTAA) |
+| seckey | text | Credential summary: `NJM=x DEVEUI=xxx APPEUI=xxx APPKEY=xxx` (OTAA) or `NJM=x DEVEUI=xxx DEVADDR=xxx` (ABP) |
+| radioconf | text | `OTAA` or `ABP` |
+| match | uint | 1 = module matches config store, 0 = mismatch |
+
+Compares (case-insensitive hex):
+- **OTAA (NJM=1)**: `DEVEUI` + `APPEUI` + `APPKEY`
+- **ABP (NJM=0)**: `DEVEUI` + `DEVADDR` (session keys NWKSKEY/APPSKEY are write-only on RAK3172, cannot be read back)
+
+> **Note:** The module must be powered on for SATVF to succeed. In operational mode, the module is powered on during TX. In configuration mode, use `$PWRON#001;3\r` to power on the communication module first.
 
 ---
 
@@ -672,15 +691,37 @@ Response: present, file_size, total_records, valid_records, stale.
 
 # LoRa/Bridge Commands
 
-## LORATX -- LoRa Transmission / Bridge Mode
+## LORATX -- LoRa Test Transmission
 
-Manual LoRa TX or USB-to-RAK3172 AT command passthrough. Only on `LORA_RAK3172=ON` builds.
+Manual LoRa test transmission. Only on `LORA_RAK3172=ON` builds.
+
+| Arg | Type | Description |
+|-----|------|-------------|
+| size | UINT | Payload size in bytes |
 
 ```
-$LORATX#000;\r
+$LORATX#001;8\r
+→ $O;LORATX#000;\r
 ```
 
-In bridge mode, RAK3172 RUI3 AT commands can be sent directly (e.g., `AT+DEVEUI=?`, `AT+JOIN`).
+## LORABR -- LoRa Bridge Mode
+
+USB-to-RAK3172 UART passthrough for direct RUI3 AT command access. Useful for manual module configuration, diagnostics, and firmware updates.
+
+| Arg | Value | Description |
+|-----|-------|-------------|
+| action | 1 | Start bridge |
+| action | 0 | Stop bridge |
+
+```
+$LORABR#001;1\r              # Start bridge
+→ $O;LORABR#000;\r
+AT+DEVEUI=?                  # Direct AT command to RAK3172
+0011223344556677              # Response from RAK3172
++++                           # Exit bridge (type +++ in terminal)
+```
+
+In bridge mode, all USB input is forwarded directly to the RAK3172 UART. Type `+++` to exit.
 
 ## GNSSBR -- GNSS Bridge Mode
 
