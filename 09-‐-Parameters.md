@@ -303,7 +303,7 @@ When the battery drops below a threshold, the device switches to a reduced-power
 | LBP08 | LB_ARGOS_DEPTH_PILE | 1 | **Depth pile in LB mode.** Usually 1 (Doppler packets are small). |
 | LBP05 | LB_ARGOS_DUTY_CYCLE | 0 | **Duty cycle mask in LB mode.** |
 | ARP12 | DLOC_ARG_LB | 3600s | **GNSS period in LB mode.** |
-| LBP14 | LB_SHUTDOWN_NTIME_SAT | 0 | **Number of TX before powerdown in LB mode (TPL5111 only).** 0 = use SHUTDOWN_TIMER only. Set to 2 for RSPB to send 2 Doppler messages then power off. Only available on EXTERNAL_WAKEUP builds. |
+| LBP14 | LB_SHUTDOWN_NTIME_SAT | 0 | **Number of TX before powerdown in LB mode (all boards).** 0 = use SHUTDOWN_TIMER only. Set to 2 for RSPB to send 2 Doppler messages then power off. Exposed on all builds — powerdown semantics differ by board: RSPB cuts power via TPL5111 (MCU_DONE pulse), LinkIt V4 issues a soft reset (pseudo power-off, wakes on reed switch). |
 
 ---
 
@@ -449,21 +449,23 @@ Requires `ENABLE_MORTALITY_SENSOR` at build time (auto-enabled on RSPB). Combine
 
 # Power Management (RSPB / TPL5111)
 
-These parameters are only active on `EXTERNAL_WAKEUP` builds (RSPB). They control the duty cycling behavior. See [RSPB Behavior](https://github.com/arribada/linkit-v4-core/wiki/12-%E2%80%90-RSPB-Mortality-Tracker) for the full description.
+**TPL5111-gated parameters (RSPB only)** — PWP01, PWP02, PWP03, PWP04 are only implemented on `EXTERNAL_WAKEUP` builds. Their slots are reserved on all boards for stable indexing, but `PARML` omits them and `PARMW` rejects them on non-RSPB targets. They control the duty cycling behavior. See [RSPB Behavior](https://github.com/arribada/linkit-v4-core/wiki/12-%E2%80%90-RSPB-Mortality-Tracker) for the full description.
 
-| Key | Name | Default | Description |
-|-----|------|---------|-------------|
-| PWP01 | SHUTDOWN_TIMER | 0 | **Safety shutdown timer (seconds).** Maximum time the device stays awake per cycle. When this timer expires, the device powers down regardless of what it's doing. 0 = disabled. **RSPB recommended: 600s (10 min).** Prevents stuck sessions from draining the battery. |
-| PWP03 | BOOT_COUNTER_MODULO | 2 | **Active cycle frequency.** The device runs an active cycle (GNSS + TX) every Nth TPL5111 wakeup. Intermediate wakeups just increment the counter and power off (~50ms). **Effective cycle period = WAKEUP_PERIOD × BOOT_COUNTER_MODULO.** With default 6300s × 2 = 3.5h. RSPB typical: 4 (~7h) or 5 (~8.75h). |
-| PWP05 | SHUTDOWN_NTIME_SAT | 0 | **TX count before powerdown (TPL5111 only).** After sending this many satellite messages, the device powers down. 0 = disabled (only SHUTDOWN_TIMER controls session end). RSPB typical: 3-5. Only available on EXTERNAL_WAKEUP builds — on boards without TPL5111, powerdown causes a soft reset which reboots into another TX session. |
-| PWP06 | LAST_KNOWN_RTC | 0 | **Flash-persisted RTC (read-only, all boards).** Updated on every GNSS session power-off, PMU powerdown, and RTCW command. On RSPB: used by the pseudo-RTC chain (`last_rtc + WAKEUP_PERIOD`). On LinkIt V4: restored directly at boot to enable MGA-ANO GNSS assistance and faster TTFF. |
+**Cross-board parameters** — PWP05 (`SHUTDOWN_NTIME_SAT`) and PWP06 (`LAST_KNOWN_RTC`) are exposed on all builds. The powerdown semantics differ by board (see PWP05 note below).
+
+| Key | Name | Default | Availability | Description |
+|-----|------|---------|--------------|-------------|
+| PWP01 | SHUTDOWN_TIMER | 0 | RSPB only | **Safety shutdown timer (seconds).** Maximum time the device stays awake per cycle. When this timer expires, the device powers down regardless of what it's doing. 0 = disabled. **RSPB recommended: 600s (10 min).** Prevents stuck sessions from draining the battery. |
+| PWP03 | BOOT_COUNTER_MODULO | 2 | RSPB only | **Active cycle frequency.** The device runs an active cycle (GNSS + TX) every Nth TPL5111 wakeup. Intermediate wakeups just increment the counter and power off (~50ms). **Effective cycle period = WAKEUP_PERIOD × BOOT_COUNTER_MODULO.** With default 6300s × 2 = 3.5h. RSPB typical: 4 (~7h) or 5 (~8.75h). |
+| PWP05 | SHUTDOWN_NTIME_SAT | 0 | All boards | **TX count before powerdown.** After sending this many satellite messages, the device calls `PMU::powerdown()`. 0 = disabled (only SHUTDOWN_TIMER controls session end). RSPB typical: 3-5. **Powerdown semantics depend on the board:** on RSPB, `MCU_DONE` is pulsed so the TPL5111 cuts VSYS (true power-off). On LinkIt V4 (SMD/KIM/LoRa), `PSEUDO_POWER_OFF` triggers a soft reset via `GPREGRET` — the device reboots into the pseudo power-off path and waits for reed switch re-engagement before starting another session. |
+| PWP06 | LAST_KNOWN_RTC | 0 | All boards | **Flash-persisted RTC (read-only).** Updated on every GNSS session power-off, PMU powerdown, and RTCW command. On RSPB: used by the pseudo-RTC chain (`last_rtc + WAKEUP_PERIOD`). On LinkIt V4: restored directly at boot to enable MGA-ANO GNSS assistance and faster TTFF. |
 
 **Read-only:**
 
-| Key | Name | Description |
-|-----|------|-------------|
-| PWP02 | BOOT_COUNTER | Current boot counter value since last active cycle |
-| PWP04 | WAKEUP_PERIOD | TPL5111 hardware wakeup period (~6300s = 1h45m) |
+| Key | Name | Availability | Description |
+|-----|------|--------------|-------------|
+| PWP02 | BOOT_COUNTER | RSPB only | Current boot counter value since last active cycle |
+| PWP04 | WAKEUP_PERIOD | RSPB only | TPL5111 hardware wakeup period (~6300s = 1h45m) |
 
 ---
 

@@ -87,8 +87,9 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [GNSSA](#gnssa----gnss-almanac-status) | Read GNSS almanac status |
 | **LoRa/Bridge Commands** | |
 | [LORATX](#loratx----lora-test-transmission) | Manual LoRa test TX |
+| [GNSSBR](#gnssbr----gnss-bridge-mode) | GNSS bridge mode (USB ↔ u-blox M10Q UART) |
+| [KIMBR](#kimbr----kim2-bridge-mode) | KIM2 bridge mode (USB ↔ CLS KIM2 AT passthrough) |
 | [LORABR](#lorabr----lora-bridge-mode) | LoRa bridge mode (USB ↔ RAK3172 AT passthrough) |
-| [GNSSBR](#gnssbr----gnss-bridge-mode) | GNSS bridge mode (USB passthrough) |
 
 ---
 
@@ -704,9 +705,81 @@ $LORATX#001;8\r
 → $O;LORATX#000;\r
 ```
 
+## Bridge Commands — General Behavior
+
+The tracker exposes 3 UART bridges that turn the USB CDC port into a transparent pipe to the target module. Used for direct configuration / debug / firmware update of the connected module.
+
+**Common requirements for all bridges:**
+
+- Tracker **must be in `ConfigurationState`** (enter via reed switch 3s or BLE auto-enter).
+- Activation via DTE command `$<CMD>#001;1\r`; deactivation via `$<CMD>#001;0\r` or by sending `+++`.
+- While a bridge is active, **debug logs are automatically suppressed on USB CDC** to prevent pollution of the passthrough stream. Logs resume when the bridge is stopped.
+- All 3 bridges are **auto-stopped** when `ConfigurationState` exits (reed exit, BLE inactivity timeout, error). No `[BRIDGE OFF]` confirmation is sent in those cases — the GUI should handle silence with a re-handshake.
+
+**Exit sequence `+++`:**
+
+| Bridge | Exit format | Why |
+|--------|-------------|-----|
+| GNSSBR | Exactly 3 bytes `+++` (or `+++\r` / `+++\n`) | Byte-stream mode (UBX binary) |
+| KIMBR | Line `+++\r\n` | Line-based AT framing |
+| LORABR | Line `+++\r\n` | Line-based AT framing |
+
+Confirmation from tracker: `\r\n[BRIDGE OFF]\r\n`.
+
+## GNSSBR -- GNSS Bridge Mode
+
+USB-to-GNSS UART passthrough for u-blox M10Q configuration via u-center or manual AssistNow loading. Raw byte-stream — UBX binary and NMEA ASCII both supported.
+
+- **Module UART baudrate**: forced to **9600** by tracker (u-center default)
+- **Framing**: none, raw bytes bidirectional
+- **ISR buffer**: 1024 bytes (handles bulky UBX dumps)
+
+| Arg | Value | Description |
+|-----|-------|-------------|
+| action | 1 | Start bridge |
+| action | 0 | Stop bridge |
+
+```
+$GNSSBR#001;1\r              # Start bridge
+→ $O;GNSSBR#000;\r
+<UBX bytes / NMEA lines bidirectional>
++++                           # Exit (3 raw bytes)
+→ \r\n[BRIDGE OFF]\r\n
+```
+
+## KIMBR -- KIM2 Bridge Mode
+
+USB-to-KIM2 UART passthrough for direct CLS KIM2 AT command access. Only available on **KIM builds** (neither `ARGOS_SMD=1` nor `LORA_RAK3172=1`).
+
+- **Module UART baudrate**: BSP default (configured at build time)
+- **Framing**: **line-based** — the tracker appends `\r\n` to each USB line before forwarding to KIM2, and forwards each KIM2 line back with CRLF restored
+- If the KIM2 is powered off at start, the tracker powers it on automatically (500 ms boot delay)
+
+| Arg | Value | Description |
+|-----|-------|-------------|
+| action | 1 | Start bridge |
+| action | 0 | Stop bridge |
+
+```
+$KIMBR#001;1\r               # Start bridge
+→ $O;KIMBR#000;\r
+AT+ID=?                       # GUI sends this line (CRLF appended automatically)
++ID=123456                    # KIM2 response
++OK                           # KIM2 OK
++++                           # Exit (line with CRLF)
+→ \r\n[BRIDGE OFF]\r\n
+```
+
+Common AT commands: `AT+PING=?`, `AT+ID=?`, `AT+ADDR=?`, `AT+RCONF=<hex>`, `AT+SAVE_RCONF`, `AT+KMAC=1`, `AT+LPM=0x0F`, `AT+TX=<hex>`.
+
+**Note:** `send()` is rejected with `KineisEventDeviceError` while the bridge is active — stop the bridge before triggering a TX via `$SATTX` or normal service operation.
+
 ## LORABR -- LoRa Bridge Mode
 
-USB-to-RAK3172 UART passthrough for direct RUI3 AT command access. Useful for manual module configuration, diagnostics, and firmware updates.
+USB-to-RAK3172 UART passthrough for direct RUI3 AT command access. Only available on **LoRa builds** (`LORA_RAK3172=1`). Useful for manual module configuration, diagnostics, and firmware updates.
+
+- **Module UART baudrate**: 115200 (RAK3172 default)
+- **Framing**: **line-based** — same as KIMBR, tracker appends `\r\n` automatically
 
 | Arg | Value | Description |
 |-----|-------|-------------|
@@ -718,20 +791,11 @@ $LORABR#001;1\r              # Start bridge
 → $O;LORABR#000;\r
 AT+DEVEUI=?                  # Direct AT command to RAK3172
 0011223344556677              # Response from RAK3172
-+++                           # Exit bridge (type +++ in terminal)
++++                           # Exit (line with CRLF)
+→ \r\n[BRIDGE OFF]\r\n
 ```
 
-In bridge mode, all USB input is forwarded directly to the RAK3172 UART. Type `+++` to exit.
-
-## GNSSBR -- GNSS Bridge Mode
-
-USB-to-GNSS UART passthrough for u-blox configuration via u-center or manual AssistNow loading.
-
-```
-$GNSSBR#000;\r
-```
-
-Reset the device to exit bridge mode.
+Common RUI3 commands: `AT+VER=?`, `AT+BAND=?`, `AT+DEVEUI=?`, `AT+JOIN=1:0:10:8`. Async events `+EVT:JOINED`, `+EVT:TX_DONE`, `+EVT:RX_...` are forwarded to the GUI as they arrive.
 
 ---
 

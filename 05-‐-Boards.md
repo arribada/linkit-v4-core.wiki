@@ -309,18 +309,29 @@ Payload size depends on the data rate (DR). Higher DR = more bandwidth = larger 
 | Command | Description |
 |---------|-------------|
 | LORATX | Manual LoRa TX (for testing) |
-| GNSSBR | GNSS bridge mode (USB <-> u-blox UART passthrough) |
+| LORABR | LoRa UART bridge (USB ↔ RAK3172 AT passthrough) |
+| GNSSBR | GNSS bridge mode (USB ↔ u-blox UART passthrough) |
 
 ## Bridge Modes
 
-**GNSS bridge** — direct communication with the u-blox M10Q for configuration via u-center or AssistNow loading:
+All bridges require tracker in `ConfigurationState`. Exit via `+++` (byte-stream for GNSSBR, line for LORABR/KIMBR) or `$<CMD>#001;0\r`. Debug logs are suppressed on USB while any bridge is active. See [DTE Commands → Bridge Commands](06-‐-DTE-commands#bridge-commands----general-behavior) for full protocol spec.
+
+**GNSS bridge** — direct UBX/NMEA access to u-blox M10Q for u-center connection or AssistNow loading:
 ```
-GNSSBR    # Enter GNSS bridge mode
+$GNSSBR#001;1\r              # Start (9600 baud forced)
+$GNSSBR#001;0\r              # Stop (or send +++)
 ```
 
-**LoRa bridge** — direct AT command access to the RAK3172 (RUI3 AT commands):
+**LoRa bridge** — direct AT command access to RAK3172 (RUI3):
 ```
-LORATX    # Enter LoRa bridge mode (send +++ to exit)
+$LORABR#001;1\r              # Start (115200 baud, line-based)
+$LORABR#001;0\r              # Stop (or send +++\r\n)
+```
+
+**KIM2 bridge** — direct AT command access to CLS KIM2 (KIM builds only):
+```
+$KIMBR#001;1\r               # Start (line-based, auto-power-on if off)
+$KIMBR#001;0\r               # Stop (or send +++\r\n)
 ```
 
 ## LoRa vs Argos

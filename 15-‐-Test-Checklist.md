@@ -49,7 +49,11 @@ Pre-deployment test checklist for each board variant. Every test must pass befor
 | 1.3.12 | ANO staleness (GNP44) | Set GNP44=1 (1 day) → wait 2 days → GPS falls back to cold start timeout | |
 | 1.3.13 | Fastloc disabled (GNP45=0) | Partial sky → timeout → "no fix" (not fastloc) | |
 | 1.3.14 | Fastloc degraded PVT improving | GNP45=1, partial sky → "degraded PVT stored (hAcc=Xmm)" → hAcc decreases over time | |
-| 1.3.15 | GPS bridge mode | `$GNSSBR` → USB ↔ GPS UART passthrough → u-center can connect | |
+| 1.3.15 | GPS bridge mode | `$GNSSBR#001;1` → USB ↔ GPS UART passthrough → u-center can connect → `+++` exits cleanly | |
+| 1.3.15b | GPS bridge log suppression | Bridge active → no `[INFO]/[TRACE]` lines pollute USB stream → logs resume after `+++` | |
+| 1.3.15c | GPS bridge auto-stop | Bridge active → reed switch exit config → bridge stops silently → normal GPS scheduling resumes | |
+| 1.3.15d | KIM2 bridge mode (KIM build only) | `$KIMBR#001;1` → `AT+ID=?\r\n` → `+ID=<id>\r\n+OK\r\n` → `+++\r\n` exits | |
+| 1.3.15e | LoRa bridge mode (LoRa build only) | `$LORABR#001;1` → `AT+VER=?\r\n` → RAK3172 version → `+++\r\n` exits | |
 | 1.3.16 | Single fix mode (GNP30=1) | First fix → GPS disabled → no reschedule until next surfacing | |
 | 1.3.17 | Dynamic model (GNP11) | Set GNP11=6 (airborne) → verify in GPS config at boot | |
 | 1.3.18 | Constellation mask (GNP40) | Set GNP40=3 (GPS+Galileo only) → verify fewer SVs in sat reports | |
