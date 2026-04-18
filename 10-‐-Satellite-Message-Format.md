@@ -878,102 +878,161 @@ When sensor data is not available in the packet, a `DEBUG_WARN` is emitted at bo
 
 # 2 - LoRa Message Types
 
-LoRa packets follow a similar structure but with differences to leverage the higher bandwidth and bidirectional capability of LoRaWAN.
+LoRa packets are sent via LoRaWAN AT+SEND on a **single configurable FPort** (`LORA_FPORT`, default=2). The backend decoder routes by the packet-type field inside the payload.
 
-All LoRa packets share a **12-bit common header**:
+All LoRa packets (except CloudLocate) share a **14-bit common header**:
 
 | Bit Offset | Width | Field | Values |
 |------------|-------|-------|--------|
 | 0 | 3 | Packet type | `000`=GPS Single, `001`=GPS Multi, `010`=Sensor, `011`=Status, `100`=CloudLocate |
-| 2 | 3 | Flags | bit2=out_of_zone, bit1=low_battery, bit0=valid |
-| 5 | 7 | Battery voltage | `(mV - 2700) / 20` |
+| 3 | 4 | Flags | bit3=out_of_zone, bit2=low_battery, bit1=valid, bit0=fastloc |
+| 7 | 7 | Battery voltage | `(mV - 2700) / 20` (0-127 → 2700-5240 mV) |
 
-## 2.1 - GPS Single (`0b00`)
+## 2.1 - GPS Single (`0b000`)
 
 Single GPS fix with full metadata.
 
 | Bit Offset | Width | Field |
 |------------|-------|-------|
-| 0 | 12 | Header (type=00 + flags + voltage) |
-| 12 | 4 | GPS count (=1) |
-| 16 | 4 | Delta-time-loc code |
-| 20 | 5 | Day |
-| 25 | 5 | Hour |
-| 30 | 6 | Minute |
-| 36 | 21 | Latitude |
-| 57 | 22 | Longitude |
-| 79 | 7 | Speed |
-| 86 | 8 | Heading |
-| 94 | 8 | Altitude (255=invalid) |
-| 102 | 4 | Num satellites (0-15) |
+| 0 | 14 | Header (type=000 + flags + voltage) |
+| 14 | 4 | GPS count (=1) |
+| 18 | 4 | Delta-time-loc code |
+| 22 | 5 | Day |
+| 27 | 5 | Hour |
+| 32 | 6 | Minute |
+| 38 | 21 | Latitude |
+| 59 | 22 | Longitude |
+| 81 | 7 | Speed |
+| 88 | 8 | Heading |
+| 96 | 8 | Altitude (255=invalid) |
+| 104 | 4 | Num satellites (0-15) |
 
-**Total: 106 bits (14 bytes)**
+**Total: 108 bits (14 bytes)**
 
-## 2.2 - GPS Multi (`0b01`)
+## 2.2 - GPS Multi (`0b001`)
 
 Multiple GPS entries. First entry is full (86 bits), subsequent entries are delta (50 bits each: lat + lon + speed only).
 
 | Bit Offset | Width | Field |
 |------------|-------|-------|
-| 0 | 12 | Header (type=01 + flags + voltage) |
-| 12 | 4 | GPS count (N) |
-| 16 | 4 | Delta-time-loc code |
-| 20 | 86 | GPS[0] — full entry (day/hour/min/lat/lon/speed/heading/alt/numSV) |
-| 106 | 50 | GPS[1] — delta (lat/lon/speed) |
-| 156 | 50 | GPS[2] — delta |
+| 0 | 14 | Header (type=001 + flags + voltage) |
+| 14 | 4 | GPS count (N, 1-15) |
+| 18 | 4 | Delta-time-loc code |
+| 22 | 86 | GPS[0] — full entry (day/hour/min/lat/lon/speed/heading/alt/numSV) |
+| 108 | 50 | GPS[1] — delta (lat/lon/speed) |
+| 158 | 50 | GPS[2] — delta |
 | ... | 50 | GPS[N-1] — delta |
 
-**Size: 106 + (N-1) * 50 bits.** Max entries depends on LoRa data rate (DR0: ~6 entries, DR3: ~38 entries).
+**Size: 108 + (N-1) × 50 bits.** N is hard-capped to 15 (4-bit counter). Entries are auto-trimmed to fit the current DR max payload — see § 2.6.
 
-## 2.3 - Sensor (`0b10`)
+## 2.3 - Sensor (`0b010`)
 
-GPS + environmental sensors with a **presence bitmask** indicating which sensors are included.
+GPS + environmental sensors with a **presence bitmask** indicating which sensors are included. When the `fastloc` flag (bit 0 of the header flags) is set, a 60-bit fastloc-quality block is appended right after the GPS entry.
 
 | Bit Offset | Width | Field |
 |------------|-------|-------|
-| 0 | 12 | Header (type=10 + flags + voltage) |
-| 12 | 6 | Sensor mask (6 bits, see below) |
-| 18 | 86 | GPS entry (if mask bit 5 set) |
+| 0 | 14 | Header (type=010 + flags + voltage) |
+| 14 | 6 | Sensor mask (6 bits, see below) |
+| 20 | 86 | GPS entry (mandatory when sensor packet is sent) |
+| 106 | 60 | Fastloc quality block (only if flags.fastloc == 1) |
 | ... | var | Sensor fields (in mask order) |
 
 **Sensor mask bits:**
 
 | Bit | Sensor | Field Width |
 |-----|--------|-------------|
-| 5 | GPS | 86 bits (full entry) |
+| 5 | GPS | 86 bits (always present → mask bit 5 is always set in practice) |
 | 4 | ALS | 17 bits |
 | 3 | pH | 14 bits |
 | 2 | Pressure | 29 bits (15 pressure + 14 temp) |
-| 1 | Sea temp / Thermistor | 14 bits |
-| 0 | Accelerometer | 67 bits (temp + X + Y + Z + activity) |
+| 1 | Sea temp / Thermistor | 14 bits (slot is shared — the two sensors are mutually exclusive at build) |
+| 0 | Accelerometer | 67 bits (temp 14 + X/Y/Z 3×15 + activity 8) |
 
-Sensors are packed in order from bit 5 down to bit 0 (GPS first, AXL last).
+**Fastloc quality block (60 bits):**
 
-## 2.4 - Status (`0b11`)
+| Bit Offset (local) | Width | Field |
+|-----|-----|-------|
+| 0 | 2 | fixType |
+| 2 | 16 | hAcc (m, capped 65535) |
+| 18 | 16 | vAcc (m, capped 65535) |
+| 34 | 8 | pDOP × 10 (capped 255) |
+| 42 | 8 | hDOP × 10 (capped 255) |
+| 50 | 10 | onTime (seconds, capped 1023) |
 
-Minimal heartbeat packet: header only (12 bits / 2 bytes). Sent when no GPS or sensor data is available.
+**Size examples:**
+- Minimum (GPS only): 14 + 6 + 86 = 106 bits ≈ **14 B**
+- GPS + AXL: + 67 = 173 bits ≈ **22 B**
+- GPS + fastloc: + 60 = 166 bits ≈ **21 B**
+- All sensors + fastloc: 14 + 6 + 86 + 60 + 17 + 14 + 29 + 14 + 67 = 307 bits ≈ **39 B**
+
+## 2.4 - Status (`0b011`)
+
+Minimal heartbeat packet — header only (14 bits / 2 bytes). Sent at the start of a surfacing burst before GPS fix or when no other data is available.
 
 | Bit Offset | Width | Field |
 |------------|-------|-------|
-| 0 | 2 | Type = `0b11` |
-| 2 | 3 | Flags |
-| 5 | 7 | Battery voltage |
+| 0 | 3 | Type = `0b011` |
+| 3 | 4 | Flags |
+| 7 | 7 | Battery voltage |
+
+**Total: 14 bits (2 bytes).**
 
 ## 2.5 - CloudLocate (`0b100`)
 
-Raw GNSS measurement snapshot for cloud-based positioning. Sent when `GNP45=2` (CLOUDLOCATE).
+Raw GNSS measurement snapshot for cloud-based positioning. Sent when `GNP45=CLOUDLOCATE`. Uses a dedicated header (format field replaces part of the flags field).
 
 | Bit Offset | Width | Field | Notes |
 |------------|-------|-------|-------|
 | 0 | 3 | Packet type | `0b100` = CloudLocate |
 | 3 | 2 | Format | `00`=MEASC12, `01`=MEAS20, `10`=MEAS50 |
-| 5 | 4 | Flags | out_of_zone, low_battery, valid, reserved |
+| 5 | 4 | Flags | bit2=low_battery (others reserved) |
 | 9 | 7 | Battery voltage | `(mV - 2700) / 20` |
-| 16 | N | Blob | 96 bits (MEASC12), 160 bits (MEAS20), 400 bits (MEAS50) |
+| 16 | N×8 | Blob | 12, 20 or 50 bytes of opaque u-blox data |
 
-**Sizes:** MEASC12 = 14 bytes, MEAS20 = 22 bytes, MEAS50 = 53 bytes.
+**Sizes:**
+
+| Format | Blob | Total bits | Total bytes |
+|---|---|---|---|
+| MEASC12 | 12 B | 16 + 96 = 112 | **14 B** |
+| MEAS20 | 20 B | 16 + 160 = 176 | **22 B** |
+| MEAS50 | 50 B | 16 + 400 = 416 | **52 B** |
+
+MEAS50 (52 B) **exceeds the EU868 DR0-2 max payload (51 B)**. The driver auto-bumps `LORA_DR` to ≥ 3 at boot when CloudLocate format is MEAS50, so the packet is always emitted. See § 2.6.
 
 The blob is opaque and must be forwarded to the u-blox CloudLocate API for position resolution (same as Argos, see [section 1.9](#19---cloudlocate-packet-raw-gnss-measurements)).
+
+## 2.6 - LoRa Data Rate vs Packet Size
+
+EU868 MAC payload limits and what fits:
+
+| DR | SF | Max MAC payload | GPS Multi entries | Sensor max | CloudLocate max |
+|----|-----|-----------------|-------------------|-----------|-----------------|
+| DR0 | SF12 | 51 B | 7 | 39 B ✅ | MEAS20 (22 B) |
+| DR1 | SF11 | 51 B | 7 | 39 B ✅ | MEAS20 |
+| DR2 | SF10 | 51 B | 7 | 39 B ✅ | MEAS20 |
+| DR3 | SF9  | 115 B | 15 (counter cap) | 39 B ✅ | **MEAS50 ✅** |
+| DR4 | SF8  | 222 B | 15 (counter cap) | 39 B ✅ | MEAS50 |
+| DR5 | SF7  | 222 B | 15 (counter cap) | 39 B ✅ | MEAS50 |
+
+### Auto DR bump at boot
+
+At boot, `LoRaDevice::load_config_from_store()` computes the worst-case packet size given the current config (enabled sensors, fastloc mode, CloudLocate format) and **bumps `LORA_DR` to the minimum rate that guarantees every packet fits**. A `[WARN]` log is emitted when a bump occurs:
+
+```
+LoRaDevice: max packet 52 B requires DR≥3 — bumping LORA_DR 0 → 3
+```
+
+Triggers:
+- `GNSS_FASTLOC_MODE == CLOUDLOCATE` **and** `GNSS_CLOUDLOCATE_FORMAT == MEAS50` → force DR ≥ 3
+- Sensor packet > 51 B (currently max 39 B → never triggers with the existing sensor set, but the code is defensive and will bump if a future sensor enlarges the packet)
+
+Triggers that do **not** bump:
+- MEASC12 or MEAS20 selected → fit everywhere, DR preserved
+- GPS Multi — entries auto-trimmed to fit current DR, no bump needed
+
+### No silent drop
+
+Every packet the service emits is transmittable at the active DR. There is no fallback to a smaller packet type, no silent skip.
 
 ---
 
@@ -1063,7 +1122,11 @@ The receiver sees a mix of 3-byte Doppler packets and 12+ byte GNSS packets from
 | Adaptive modulation | `argos_tx_service.cpp` — `ensure_modulation()`, `get_rconf_for_modulation()` |
 | Modulation switching (SMD) | `ports/nrf52840/core/hardware/smd_sat/smd_sat.cpp` — `switch_modulation()` |
 | Modulation switching (KIM2) | `ports/nrf52840/core/hardware/kim2/kim2.cpp` — `switch_modulation()` |
-| LoRa packet builder | `core/services/lora_tx_service.hpp` / `.cpp` |
+| LoRa packet builder | `core/services/lora_packet_builder.hpp` / `.cpp` |
+| LoRa TX service | `core/services/lora_tx_service.hpp` / `.cpp` |
+| LoRa DR/payload limits | `core/services/lora_packet_builder.hpp` (`LoRaPayloadLimits`) |
+| LoRa auto-DR bump | `ports/nrf52840/core/hardware/lora_rak3172/lora_rak3172.cpp` (`load_config_from_store()`) |
+| LoRa RAK3172 driver | `ports/nrf52840/core/hardware/lora_rak3172/` |
 | Bit packing utility | `core/util/bitpack.hpp` |
 | Depth pile template | `core/services/depth_pile.hpp` |
 | Coordinate/value conversion | `argos_tx_service.cpp:478-506` |

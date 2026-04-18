@@ -235,16 +235,24 @@ Dans **Payload formatters** → **Uplink** → **Custom Javascript formatter** :
 function decodeUplink(input) {
   var data = {};
   var bytes = input.bytes;
-  
-  // Packet type is in first 2 bits
-  var pkt_type = (bytes[0] >> 6) & 0x03;
-  
-  data.packet_type = ['gps_single', 'gps_multi', 'sensor', 'status'][pkt_type];
-  data.raw_hex = bytes.map(b => b.toString(16).padStart(2, '0')).join('');
-  
-  // TODO: Implement full bit-level decoder based on LoRaPacketBuilder format
-  // See wiki page "Satellite Message Format" for field definitions
-  
+
+  // Packet type is in the FIRST 3 BITS (bit 7-5 of byte 0, MSB first)
+  var pkt_type = (bytes[0] >> 5) & 0x07;
+
+  var TYPES = {
+    0: 'gps_single',    // 0b000
+    1: 'gps_multi',     // 0b001
+    2: 'sensor',        // 0b010
+    3: 'status',        // 0b011
+    4: 'cloudlocate'    // 0b100
+  };
+  data.packet_type = TYPES[pkt_type] || 'unknown';
+  data.raw_hex = bytes.map(function(b){return b.toString(16).padStart(2,'0');}).join('');
+
+  // TODO: Implement full bit-level decoder — see wiki "Satellite Message Format" § 2
+  // Header layout: type(3) + flags(4) + voltage(7) = 14 bits (2 bytes, padded)
+  // For CloudLocate: type(3) + format(2) + flags(4) + voltage(7) = 16 bits
+
   return { data: data };
 }
 ```
@@ -269,15 +277,39 @@ Le firmware supporte l'envoi de **plusieurs positions GPS** dans un seul paquet 
 
 | DR | Max Payload | GPS entries par paquet |
 |----|-------------|----------------------|
-| DR0-DR2 | 51 bytes | 7 entries |
-| DR3 | 115 bytes | 15 entries (max) |
-| DR4-DR5 | 222 bytes | 15 entries (max, limité par 4-bit count) |
+| DR0-DR2 | 51 bytes | **7 entries** (tronqué auto) |
+| DR3 | 115 bytes | **15 entries** (capé par compteur 4-bit) |
+| DR4-DR5 | 222 bytes | **15 entries** (capé par compteur 4-bit) |
 
 **Format multi-GPS :**
 - 1ère entry : full (86 bits : lat, lon, speed, heading, altitude, numSV)
 - Entries suivantes : delta (50 bits : lat, lon, speed seulement)
+- Overhead header : 22 bits (type 3 + flags 4 + voltage 7 + count 4 + delta_time 4)
 
 Configurer `DEPTH_PILE >= 4` pour accumuler des positions entre les surfaces.
+
+---
+
+## Auto DR Bump at Boot
+
+Certains messages LoRa ne tiennent pas dans tous les DR. À chaque boot, le driver calcule la taille max que la config active peut générer et **force `LORA_DR` au minimum qui fait passer le paquet**.
+
+**Déclencheurs :**
+
+| Config | Taille max | DR minimum forcé |
+|---|---|---|
+| `GNP45=2` (CloudLocate) + `GNP46=2` (MEAS50) | 52 B | **DR ≥ 3** |
+| Sensor packet > 51 B (théorique, tous capteurs + fastloc = 39 B aujourd'hui) | variable | DR ≥ 3 ou 4 |
+| MEAS20, MEASC12, sensor ≤ 39 B | ≤ 22 B | pas de bump |
+
+**Log au boot lors d'un bump :**
+```
+[WARN] LoRaDevice: max packet 52 B requires DR≥3 — bumping LORA_DR 0 → 3
+```
+
+Le LORA_DR en flash reste la valeur utilisateur — le bump n'agit que sur la config runtime envoyée au RAK3172. Pour désactiver le bump, il faut réduire la taille du paquet (ex: passer de MEAS50 à MEAS20).
+
+**Garantie :** aucun paquet n'est jamais rejeté silencieusement à cause de la taille. Si MEAS50 est activé et que tu configures LORA_DR=0, le driver te dira dans le log qu'il passe à DR3.
 
 ---
 
