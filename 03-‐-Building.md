@@ -169,6 +169,24 @@ When `BOARD=RSPB`, these are automatically set:
 
 Only one communication module can be active at a time. `ARGOS_SMD` and `LORA_RAK3172` are mutually exclusive.
 
+### LoRa-Specific Compile Flags (only with `LORA_RAK3172=ON`)
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `LORA_DCS_ENABLE=ON/OFF` | **ON** | Enforce LoRaWAN duty-cycle on the RAK3172 (EU868: 1 % / 0.1 % / 10 % per sub-band, per ETSI EN 300 220). When `ON`, the driver sends `AT+DCS=1` during configure; when `OFF`, sends `AT+DCS=0`. ⚠️ **Turning it OFF is legal only for RF bench testing in a shielded environment** — any production EU deployment must keep it ON. |
+| `LORA_POWER_OFF_UNDERWATER=ON/OFF` | **OFF** | On every dive event, cut `SAT_PWR_EN` to 0 V → module at 0 µA instead of ~1.7 µA Stop2 standby. Saves ~14 mAh/year on a turtle spending 95 % of life submerged, at the cost of ~2 s full boot (configure + join if OTAA) on the next surfacing. Default OFF keeps the fast 10 ms wake needed for short surfacings (sea turtle, diving bird). Turn ON only when surfacing duration is reliably > 10 s. |
+
+```bash
+ Example: LoRa build with DCS ON, standby preserved during dives (default)
+cmake -DBOARD=LINKIT -DLORA_RAK3172=ON ...
+
+ Example: LoRa build with aggressive power-off during dives
+cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_POWER_OFF_UNDERWATER=ON ...
+
+ Example: LoRa build with DCS disabled (RF lab test only!)
+cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_DCS_ENABLE=OFF ...
+```
+
 ### SMD Transport: SPI vs AT/UART
 
 The SMD module supports two transport layers, selected at **compile time**:

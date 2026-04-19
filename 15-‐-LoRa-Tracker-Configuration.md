@@ -313,6 +313,74 @@ Le LORA_DR en flash reste la valeur utilisateur — le bump n'agit que sur la co
 
 ---
 
+## Compile-Time Flags (LoRa-specific)
+
+Ces deux flags sont des options CMake passables à `cmake -D...` ou via le script `build_linkitv4_lora.sh`. Ils ne sont effectifs que quand `LORA_RAK3172=ON`.
+
+### `LORA_DCS_ENABLE` (default: **ON**)
+
+Contrôle l'envoi de `AT+DCS=<n>` au RAK3172 pendant `state_configure`.
+
+| Valeur | Effet | Usage |
+|---|---|---|
+| `ON` (1) | Module applique les limites ETSI EN 300 220 : **1 % airtime** sur g1/g4, **0.1 %** sur g2, **10 %** sur g3 | **Production obligatoire en EU** — conforme légalement |
+| `OFF` (0) | Duty cycle désactivé côté module — permet TX continu | **Test RF en cage de Faraday uniquement** — illégal en déploiement EU |
+
+**Comment le module applique DCS** : quand ON, si tu essaies un TX dont l'airtime dépasse le budget horaire restant sur la sous-bande courante, le RAK3172 retourne `AT_DUTYCYCLE_RESTRICTED` (ou reporte le TX). Notre driver log `[ERROR] AT+SEND command failed` et retry via backoff service 60 s.
+
+**À DR3 (SF9) avec un status 2 B** : airtime ~120 ms → DC 1 % autorise ~300 TX/h/sous-bande. Large. Jamais gênant en usage tracker normal.
+
+**Log au boot** (DCS ON) :
+```
+[TRACE] LoRaComm::send> AT+DCS=1
+[TRACE] LoRaComm::rx< OK
+```
+
+### `LORA_POWER_OFF_UNDERWATER` (default: **OFF**)
+
+Action sur chaque événement *dive* (plongée détectée par le SWS) côté `LoRaTxService`.
+
+| Valeur | Comportement dive | Wake suivant |
+|---|---|---|
+| `OFF` (default) | Module reste dans son LP mode (`LORA_LP_MODE=1` → Stop2 ~1.7 µA) | **~10 ms** — byte UART réveille le module de Stop2 |
+| `ON` | `m_device.power_off_immediate()` : `SAT_PWR_EN=0` → **0 µA** | **~2 s** — full boot RAK3172 + re-exécution de `state_configure` (+ join si OTAA) |
+
+**Consommation économisée (ON vs OFF)** sur une tortue qui plonge 95 % du temps :
+
+| | Standby (OFF) | Shutdown (ON) | Économie |
+|---|---|---|---|
+| 1.7 µA × 8322 h/an | 14.15 mAh/an | 0 mAh/an | **~14 mAh/an** |
+
+Sur une batterie 700 mAh : 14 mAh = **2 % du budget annuel**. Gain marginal.
+
+**Coût (ON)** : si la tortue surface 20 s et que la boot + join prend 10-15 s, tu perds la moitié de la fenêtre pour TX. En ABP la boot + configure = ~3 s, c'est jouable. En OTAA, c'est prohibitif.
+
+**Recommandations** :
+- **Tracker tortue courte surface (ABP)** → `OFF` (default). Standby 10 ms + 1.7 µA négligeable.
+- **Tracker statique longue plongée** (>1 h, rares surfaces) → `ON` avantageux si ABP.
+- **OTAA** → toujours `OFF`. Le rejoin coûte >10 s et n'est pas acceptable sur surface courte.
+
+**Log au boot quand activé** :
+```
+[INFO] LoRaTxService: dive detected — powering off LoRa module (LORA_POWER_OFF_UNDERWATER=1)
+[INFO] LoRaDevice::state_power_off_enter
+```
+
+### Exemples de build
+
+```bash
+# Default — production EU, standby préservé (recommandé tortue)
+./scripts/build_linkitv4_lora.sh
+
+# Tracker longue plongée, batterie limite — cut power underwater
+cmake -DLORA_POWER_OFF_UNDERWATER=ON ...
+
+# Test RF en labo — désactiver DCS (NE PAS flasher en opérationnel EU)
+cmake -DLORA_DCS_ENABLE=OFF ...
+```
+
+---
+
 ## Power Budget Estimate (ABP + DR5 + Standby)
 
 | Phase | Duration | Current | Energy |
