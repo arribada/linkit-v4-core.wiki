@@ -473,11 +473,15 @@ Updates: `ARGOS_DECID` (IDP12), `ARGOS_HEXID` (IDT06), `ARGOS_SECKEY` (IDP13), `
 
 ## SATVF -- Communications Credentials Verify
 
-Read credentials back from the communication module hardware and compare with config store values. Auto-detects the module type (Argos satellite or LoRa). Does NOT write anything.
+Read credentials back from the communication module hardware and compare with config store values. Auto-detects the module type (Argos satellite or LoRa).
+
+**Optional force re-write**: `$SATVF#001;1\r` → if hardware differs from config
+store, re-writes credentials and returns the post-write state (field `forced=1`).
 
 ```
-$SATVF#000;\r
-→ $O;SATVF#LEN;id,addr,seckey,radioconf,match\r
+$SATVF#000;\r                  # read-only verify
+$SATVF#001;1\r                 # verify + force re-write if mismatch
+→ $O;SATVF#LEN;id,addr,seckey,radioconf,match,forced\r
 ```
 
 ### Argos Satellite (SMD / KIM2)
@@ -508,7 +512,18 @@ Compares (case-insensitive hex):
 - **OTAA (NJM=1)**: `DEVEUI` + `APPEUI` + `APPKEY`
 - **ABP (NJM=0)**: `DEVEUI` + `DEVADDR` (session keys NWKSKEY/APPSKEY are write-only on RAK3172, cannot be read back)
 
-> **Note:** The module must be powered on for SATVF to succeed. In operational mode, the module is powered on during TX. In configuration mode, use `$PWRON#001;3\r` to power on the communication module first.
+> **Auto-wake (LoRa only):** since firmware commit `21f89ee9`, SATVF automatically
+> boots the RAK3172 if it is powered off (e.g. `LORA_LP_MODE=0` shutdown mode or
+> underwater power-off). Boot takes ~1.5 s + ~500 ms AT ping → response returns
+> in under **3.5 s** worst case even from a cold start. After the read, the
+> module is powered off again to preserve idle consumption.
+>
+> No need to issue `LORATX` first to wake the module — SATVF handles it.
+>
+> This also applies to `SMDDFU 5` (version query) and `COMCW` start.
+
+> **SMD/KIM2:** the module must already be powered on (e.g. during a TX cycle)
+> or use `$PWRON#001;3\r` to bring it up first.
 
 ---
 

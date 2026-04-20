@@ -290,6 +290,87 @@ Configurer `DEPTH_PILE >= 4` pour accumuler des positions entre les surfaces.
 
 ---
 
+## Gestion des GPS échoués (NO_FIX) dans la pile
+
+Quand le GPS ne parvient pas à se fixer, le firmware génère une entrée `NO_FIX`
+(event_type=NO_FIX, valid=false). Ces entrées sont normalement transmises dans
+un paquet GPS Multi avec des marqueurs `0xFF` à la place des champs position —
+mais c'est **inutile** dans la plupart des cas et consomme de l'airtime.
+
+### Règles appliquées
+
+#### 1. Skip complet des NO_FIX (cache absent) — `depth_pile.cpp:28-50`
+
+Si les deux conditions sont vraies, l'entrée NO_FIX est **jetée directement** :
+
+- `GNSS_FASTLOC_MODE` (GNP45) ≠ OFF (= 1 DEGRADED_PVT ou 2 CLOUDLOCATE)
+- `ARGOS_MODE` (UNP04) == `SURFACING_BURST` (5)
+
+Dans ce cas, `process_status_burst()` dispose d'un chemin fastloc/cloudlocate
+dédié qui produit un paquet bien plus utile (quality metadata hAcc/numSV
+ou blob u-blox brut). Laisser le NO_FIX dans la pile ne ferait que doubler la
+TX et gaspiller de l'airtime.
+
+**Log attendu** :
+```
+[INFO] DepthPileManager::notify_peer_event: skip NO_FIX (fastloc GNP45=1 + SURFACING_BURST)
+```
+
+#### 2. Déduplication des NO_FIX consécutifs — `depth_pile.cpp:176-192`
+
+Hors du cas 1 (LEGACY, DUTY_CYCLE, ou fastloc=OFF), le NO_FIX sert encore de
+**heartbeat** ("device alive, no sats"). Mais **un seul heartbeat suffit** —
+pas besoin d'accumuler 4-10 NO_FIX identiques.
+
+Règle : si le cache est NO_FIX **et** la dernière entrée de la pile est
+aussi NO_FIX, on **remplace** l'ancienne au lieu d'ajouter. Le timestamp est
+rafraîchi mais la taille de la pile ne croît pas.
+
+Cas concrets :
+
+| Séquence événements GPS | Pile avant | Pile après | Remarque |
+|---|---|---|---|
+| NO_FIX T1 → pile vide | `[]` | `[NO_FIX(T1)]` | append (cas initial) |
+| NO_FIX T2 (encore un) | `[NO_FIX(T1)]` | `[NO_FIX(T2)]` | **replace** (heartbeat refresh) |
+| NO_FIX T3 (puis un 3e) | `[NO_FIX(T2)]` | `[NO_FIX(T3)]` | **replace** (pas d'accumulation) |
+| FIX T4 (fix enfin OK) | `[NO_FIX(T3)]` | `[NO_FIX(T3), FIX(T4)]` | append (nouveau type) |
+| NO_FIX T5 après fix | `[NO_FIX(T3), FIX(T4)]` | `[NO_FIX(T3), FIX(T4), NO_FIX(T5)]` | append (last=FIX) |
+| NO_FIX T6 (4e) | `[..., FIX(T4), NO_FIX(T5)]` | `[..., FIX(T4), NO_FIX(T6)]` | **replace** |
+
+**Log attendu** (replace) :
+```
+[INFO] DepthPileManager: NO_FIX dedup — replaced previous NO_FIX (heartbeat refreshed)
+```
+
+### Tableau de synthèse — comportement NO_FIX
+
+| ARGOS_MODE | GNP45 | NO_FIX arrivant | Pile après |
+|---|---|---|---|
+| SURFACING_BURST | DEGRADED_PVT ou CLOUDLOCATE | **Jeté** (fastloc fait le boulot) | inchangée |
+| SURFACING_BURST | OFF | Dédup si dernier = NO_FIX | au plus 1 NO_FIX de suite |
+| LEGACY | OFF ou ON | Dédup si dernier = NO_FIX | idem |
+| DUTY_CYCLE | OFF ou ON | Dédup si dernier = NO_FIX | idem |
+
+### Ce qu'on évite
+
+Avant ces règles, un device sans fix pendant 4 surfacings consécutifs :
+- Accumulait **4 NO_FIX** dans la pile
+- Émettait un paquet **GPS Multi 33 B** avec 4 × 50 bits de `0xFF` padding
+- Airtime SF9 ≈ 300 ms pour **zéro** info position
+
+Après :
+- **Cas fastloc+SURFACING_BURST** : 0 TX GPS Multi inutile, un fastloc packet ~21 B émis à la place
+- **Cas dédup seul** : **1 NO_FIX** dans la pile → paquet GPS Single 14 B → airtime ÷ 2.5, preserve le heartbeat backend
+
+### FASTLOC ≠ NO_FIX
+
+Attention, les entrées `FASTLOC` (event_type=FASTLOC, **valid=true**) contiennent
+une **vraie position dégradée** (lat/lon utilisables avec hAcc élevé) — elles
+ne sont **pas** concernées par la skip ni la dédup. Elles passent normalement
+dans le depth pile.
+
+---
+
 ## Auto DR Bump at Boot
 
 Certains messages LoRa ne tiennent pas dans tous les DR. À chaque boot, le driver calcule la taille max que la config active peut générer et **force `LORA_DR` au minimum qui fait passer le paquet**.
