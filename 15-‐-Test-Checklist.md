@@ -86,7 +86,7 @@ Pre-deployment test checklist for each board variant. Every test must pass befor
 | # | Test | Expected | Pass |
 |---|------|----------|------|
 | 1.8.1 | Short packet (header 000) | Single GPS fix, 96 bits, LDK modulation | |
-| 1.8.2 | Long packet (no header) | Multi-fix depth pile, **192 bits / 24 bytes**, **3 fixes max**, LDA2, byte 23 = CRC8 | |
+| 1.8.2 | Long packet (header 000) | Multi-fix depth pile, **192 bits / 24 bytes**, **3 fixes max**, LDA2, byte 23 = CRC8. Header 000 shared with Short Packet, disambiguated by frame size (12B LDK = Short, 24B LDA2 = Long) | |
 | 1.8.3 | Sensor packet (header 001) | GPS + enabled sensors, **always 24 bytes**, LDA2, byte 23 = CRC8 | |
 | 1.8.4 | Fastloc packet (header 010) | Degraded GPS + quality metadata, 192 bits, LDA2, byte 23 = CRC8 | |
 | 1.8.5 | Doppler packet (header 011) | Battery only, 24 bits, VLDA4 | |
