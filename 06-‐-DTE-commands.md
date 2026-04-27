@@ -397,8 +397,8 @@ The firmware auto-detects the mode by the length of the second argument: if it i
 | Modulation | ID | Max Size |
 |------------|----|----------|
 | LDK | 0 | 16 bytes (128 bits) |
-| LDA2 | 1 | 28 bytes (224 bits) |
-| VLDA4 | 2 | 28 bytes (224 bits) |
+| LDA2 | 1 | 24 bytes (192 bits) — last byte is firmware-embedded CRC8 |
+| VLDA4 | 2 | 3 bytes (24 bits) |
 
 Size must be between 1 and the maximum for the selected modulation.
 

@@ -75,7 +75,7 @@ Pre-deployment test checklist for each board variant. Every test must pass befor
 | 1.7.11 | Surfacing Burst: dive during burst | Dive mid-burst → SMD killed immediately, cooldown starts | |
 | 1.7.12 | Surfacing Burst: cooldown between bursts | Surface → burst → dive → surface again within UNP20 → no new burst | |
 | 1.7.13 | Jitter (ARP31=1) | In Legacy/Duty/PP mode: TX times vary slightly (±5s) between cycles | |
-| 1.7.14 | Depth pile (ARP16) | Set ARP16=4 → packet contains 4 GPS fixes | |
+| 1.7.14 | Depth pile (ARP16) | Set ARP16=4 → drains as 1 long (3 fixes) + 1 short (1 fix); long carries valid CRC8 byte 23 | |
 | 1.7.15 | Time sync burst (ARP30=1) | First TX after boot is time-sync burst (LDA2) | |
 | 1.7.16 | TX repetition (ARP19) | Set ARP19=3 → each message sent 3 times | |
 | 1.7.17 | Dry time before TX (ARP18) | Set dry time 30s → first TX only after 30s at surface | |
@@ -86,11 +86,14 @@ Pre-deployment test checklist for each board variant. Every test must pass befor
 | # | Test | Expected | Pass |
 |---|------|----------|------|
 | 1.8.1 | Short packet (header 000) | Single GPS fix, 96 bits, LDK modulation | |
-| 1.8.2 | Long packet (no header) | Multi-fix depth pile, 224 bits, LDA2 | |
-| 1.8.3 | Sensor packet (header 001) | GPS + enabled sensors, variable size, LDA2 | |
-| 1.8.4 | Fastloc packet (header 010) | Degraded GPS + quality metadata, 192 bits, LDA2 | |
+| 1.8.2 | Long packet (no header) | Multi-fix depth pile, **192 bits / 24 bytes**, **3 fixes max**, LDA2, byte 23 = CRC8 | |
+| 1.8.3 | Sensor packet (header 001) | GPS + enabled sensors, **always 24 bytes**, LDA2, byte 23 = CRC8 | |
+| 1.8.4 | Fastloc packet (header 010) | Degraded GPS + quality metadata, 192 bits, LDA2, byte 23 = CRC8 | |
 | 1.8.5 | Doppler packet (header 011) | Battery only, 24 bits, VLDA4 | |
-| 1.8.6 | Packet decode | Decode raw hex from log with Python decoder → values match GPS log | |
+| 1.8.6 | Packet decode | Decode raw hex from log with Python decoder → values match GPS log; LDA2 decoder verifies CRC8 byte 23 and rejects mismatched frames | |
+| 1.8.7 | LDA2 CRC integrity | Capture LDA2 frame, recompute CRC8 over bytes 0..22, must equal byte 23 | |
+| 1.8.8 | RSPB Long packet | LDA2, 24 bytes, header 100, byte 23 = CRC8 | |
+| 1.8.9 | CloudLocate MEAS20 | LDA2, 24 bytes, header 111, format 01, byte 23 = CRC8 | |
 
 ### 1.4 Configuration & DTE
 

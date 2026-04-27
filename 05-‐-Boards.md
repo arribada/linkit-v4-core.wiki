@@ -158,12 +158,15 @@ Uses the Arribada SMD module for Argos communication via SPI with the modern A+ 
 
 ## Argos Packet Sizes
 
-| Packet Type | Size |
-|-------------|------|
-| SHORT_PACKET | 12 bytes |
-| LONG_PACKET | 24 bytes (vs 31 for KIM) |
+| Packet Type | Size | Modulation | CRC |
+|-------------|------|------------|-----|
+| SHORT_PACKET | 12 bytes | LDK | Added by SMD/KIM2 module |
+| LONG_PACKET | 24 bytes | LDA2 | **Firmware-embedded CRC8 at byte 23** (modem doesn't add CRC for LDA2) |
 
-The SMD module uses shorter long packets than KIM and does not include a CRC field in the sensor packet.
+The SMD module does not embed CRC for LDA2 frames — the firmware computes a CRC8
+over bits 0..183 of every 24-byte LDA2 packet (long, sensor, fastloc, RSPB long,
+CloudLocate MEAS20) and stores it at byte 23. See
+[Satellite Message Format](10-‐-Satellite-Message-Format.md#error-correction--crc).
 
 ## SMD Protocol (A+)
 

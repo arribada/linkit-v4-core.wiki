@@ -25,7 +25,35 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 
 When **adaptive modulation** (`ARP54=true`) is enabled, the firmware auto-selects the modulation based on packet type. Otherwise, LDA2 is used for all packets.
 
-CRC8 and BCH error correction are added by the satellite module (SMD or KIM2), not by the firmware.
+### Error correction & CRC
+
+- **LDK and VLDA4** modulations: CRC8 and BCH FEC are added by the satellite module
+  (SMD or KIM2). The firmware payload is the raw user data only.
+- **LDA2** modulation: the satellite module does **not** add CRC on air. To detect
+  corruption, the firmware embeds a **CRC8 in byte 23** (the last byte of every
+  192-bit LDA2 frame). The CRC is computed by `CRC8::checksum` over bits 0..183
+  (bytes 0..22) — the Argos-specific CRC8 with polynomial equivalent
+  `0x1070 << 3` (= `0x8380`), init `0`, calculated bit-by-bit MSB-first.
+  All five LDA2 message types below carry this byte-23 CRC: Long, Sensor, Fastloc,
+  RSPB Long, and CloudLocate MEAS20. Receivers MUST verify CRC8 and discard
+  invalid frames.
+
+```python
+def lda2_crc8(payload23: bytes) -> int:
+    """Argos LDA2 CRC8 over the first 23 bytes (184 bits) of a frame."""
+    crc = 0
+    for b in payload23:
+        crc ^= b << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc ^= 0x8380  # = 0x1070 << 3
+            crc = (crc << 1) & 0xFFFF
+    return (crc >> 8) & 0xFF
+
+def verify_lda2(frame24: bytes) -> bool:
+    assert len(frame24) == 24
+    return lda2_crc8(frame24[:23]) == frame24[23]
+```
 
 ---
 
@@ -115,7 +143,12 @@ def decode_short_packet(data: bytes):
 
 ## 1.2 - Long Packet (GNSS Multi-Fix)
 
-**224 bits / 28 bytes.** Used when `ARGOS_DEPTH_PILE > 1` and multiple fixes are available. Packs up to **4 GPS entries** per message.
+**192 bits / 24 bytes (LDA2).** Used when `ARGOS_DEPTH_PILE > 1` and multiple fixes are available. Packs up to **3 GPS entries** per message.
+
+> **Breaking change (firmware vNext):** previously 224 bits / 28 bytes with 4 GPS entries.
+> The 4th entry was already silently truncated by the SMD module to fit the 24-byte LDA2
+> frame, and the new firmware adds an 8-bit CRC at byte 23 — so GPS[3] is dropped
+> outright and the packet is now exactly 24 bytes.
 
 ### Bit Layout
 
@@ -135,12 +168,28 @@ def decode_short_packet(data: bytes):
 | 100 | 22 | GPS[1] Longitude | |
 | 122 | 21 | GPS[2] Latitude | |
 | 143 | 22 | GPS[2] Longitude | |
-| 165 | 21 | GPS[3] Latitude | |
-| 186 | 22 | GPS[3] Longitude | |
+| 165 | 19 | *(reserved)* | Zero-padded |
+| 184 | 8 | CRC8 | Argos LDA2 CRC8 over bits 0..183 (see top of page) |
 
-**No header field** — the long packet is identified by its size (224 bits vs 96 for short).
+**No header field** — the long packet is identified by its size (192 bits vs 96 for short).
 
 GPS entries are stored **most recent first**. The time of GPS[N] = timestamp - (N * delta_time_loc).
+
+### Depth pile drainage
+
+With the 3-fix limit, deeper piles need more transmissions to drain. With
+`ARGOS_DEPTH_PILE = N`, the pile is split into `ceil(N/3)` slots; slots that
+contain only one fix are emitted as **short packets (LDK 12 bytes)** instead
+of long packets.
+
+| `ARGOS_DEPTH_PILE` | Slots | Per-slot fix count | Modulation per slot |
+|---|---|---|---|
+| 1 | 1 | 1 | LDK |
+| 2 | 1 | 2 | LDA2 |
+| 3 | 1 | 3 | LDA2 |
+| 4 | 2 | 3 + 1 | LDA2 + LDK |
+| 8 | 3 | 3 + 3 + 2 | LDA2 ×3 |
+| 24 | 8 | 3 ×8 | LDA2 ×8 |
 
 ### Delta-Time-Loc Codes (4 bits, 0-15)
 
@@ -163,7 +212,12 @@ Controlled by parameter `ARP11` (DLOC_ARG_NOM).
 
 ## 1.3 - Sensor Packet (GNSS + Sensors)
 
-**Variable length, max 192 bits (24 bytes).** Combines one GPS fix with environmental sensor data. Used when any sensor has `ENABLE_TX_MODE != OFF`.
+**192 bits / 24 bytes (LDA2).** Combines one GPS fix with environmental sensor data. Used when any sensor has `ENABLE_TX_MODE != OFF`.
+
+The frame is always emitted at full LDA2 size so that **CRC8 lands at byte 23**.
+Useful sensor data fits in **184 bits** (`LDA2_DATA_BITS`), bytes 23 carries the
+CRC. The adaptive LDK fallback for tiny sensor packets is therefore disabled —
+sensor packets always go on LDA2.
 
 ### Base Fields (always present)
 
@@ -220,9 +274,20 @@ Controlled by parameter `ARP11` (DLOC_ARG_NOM).
 | GPS + Pressure | 75 + 29 = 104 | 13 |
 | GPS + Pressure + Thermistor + AXL(RSPB) | 75 + 29 + 14 + 8 = 126 | 16 |
 | GPS + Pressure + Thermistor + AXL(RSPB) + Mortality | 75 + 29 + 14 + 8 + 7 = 133 | 17 |
-| GPS + ALS + pH + Pressure + Sea Temp + AXL(full) | 75 + 17 + 14 + 29 + 21 + 67 = 223 | **28 (truncated to 24)** |
+| GPS + ALS + pH + Pressure + Sea Temp + AXL(full) | 75 + 17 + 14 + 29 + 21 + 67 = 223 | **truncated to 184 data bits + CRC** |
 
-If the total exceeds 192 bits (24 bytes), the packet is **truncated** with a warning. Choose sensor combinations carefully.
+If the total exceeds **184 data bits** (the LDA2 budget after reserving 8 bits
+for CRC8), the firmware progressively cuts:
+
+1. **AXL temperature is dropped first** if AXL is enabled and including it
+   would push the data over 184 bits. A `DEBUG_WARN` is logged. AXL X/Y/Z and
+   activity are kept (these are the primary AXL signal).
+2. If still over 184 bits after the AXL-temp drop, the packet is truncated
+   at bit 184 with a warning.
+
+CRC8 is then appended at byte 23. The receiver decodes data from bit 0 up to
+the highest sensor offset enabled; bytes between the last data bit and byte 23
+are zero-padded.
 
 ### RSPB Sensor Packet (Fixed Layout)
 
@@ -346,10 +411,13 @@ Output:
 ```python
 def decode_sensor_packet(data: bytes, sensors: dict):
     """
-    Decode an Argos sensor packet.
+    Decode an Argos sensor packet (LDA2, 24 bytes).
     sensors: dict of enabled sensors, e.g.:
         {'pressure': True, 'thermistor': True, 'axl_rspb': True, 'mortality': True}
     """
+    if len(data) != 24 or not verify_lda2(data):
+        return {'error': 'invalid LDA2 frame (size or CRC8)'}
+
     bits = int.from_bytes(data, 'big')
     total = len(data) * 8
     pos = 0
@@ -429,7 +497,9 @@ Used in:
 | 0 | 8 | Last position index | Usually 0 |
 | 8 | 7 | Battery voltage | `(voltage_mV - 2700) / 20` |
 | 15 | 1 | Low battery | 1 = low battery |
-| 16 | 8 | CRC8 | Added by satellite module |
+| 16 | 8 | *(reserved)* | Zero-padded |
+
+CRC8 is added by the SMD/KIM2 module on the air (VLDA4 framing) and stripped before the user payload reaches the decoder — the firmware payload itself has no CRC field.
 
 ---
 
@@ -468,15 +538,19 @@ If multiple degraded fixes were obtained, the one with the **lowest hAcc** (best
 | **131** | **8** | **pDOP x10** | Position DOP × 10 (0-25.5) |
 | **139** | **8** | **hDOP x10** | Horizontal DOP × 10 (0-25.5) |
 | **147** | **10** | **GPS on time (s)** | Seconds GPS was powered (0-1023) |
-| 157 | 35 | *(reserved)* | Zero-filled for future use |
+| 157 | 27 | *(reserved)* | Zero-filled for future use |
+| **184** | **8** | **CRC8** | Argos LDA2 CRC8 over bits 0..183 (see top of page) |
 
-**Total: 192 bits / 24 bytes**
+**Total: 192 bits / 24 bytes** (157 useful + 27 reserved + 8 CRC)
 
 ### Decoding Example (Python)
 
 ```python
 def decode_fastloc_packet(data: bytes):
-    """Decode a 24-byte Argos fastloc packet (192 bits)."""
+    """Decode a 24-byte Argos fastloc packet (192 bits, LDA2 + CRC8 byte 23)."""
+    if len(data) != 24 or not verify_lda2(data):
+        return {'error': 'invalid LDA2 frame (size or CRC8)'}
+
     bits = int.from_bytes(data, 'big')
     total = 192
 
@@ -549,7 +623,7 @@ This is different from the Sensor packet (header `001`) and Short packet (header
 
 ## 1.5 - RSPB Long Packet (Bird Tracker)
 
-**Type ID: 4 (`100`). 181 bits / 23 bytes (LDA2).** RSPB-dedicated format with GPS, full pressure (value + temp), body temperature, accelerometer X/Y/Z + activity, and mortality confidence. Used when `RSP01 = 0` (RSPB_LONG).
+**Type ID: 4 (`100`). 192 bits / 24 bytes (LDA2).** 181 useful data bits, 3 reserved bits, then CRC8 at byte 23. RSPB-dedicated format with GPS, full pressure (value + temp), body temperature, accelerometer X/Y/Z + activity, and mortality confidence. Used when `RSP01 = 0` (RSPB_LONG).
 
 ### Bit Layout
 
@@ -573,8 +647,10 @@ This is different from the Sensor packet (header `001`) and Short packet (header
 | 151 | 15 | AXL Z | `(accel_g + g_range) * 1000` → `value / 1000.0 - g_range` g |
 | 166 | 8 | AXL activity | Raw 0-255 |
 | 174 | 7 | Mortality confidence | Raw 0-100 (%) |
+| 181 | 3 | *(reserved)* | Zero-padded |
+| **184** | **8** | **CRC8** | Argos LDA2 CRC8 over bits 0..183 (see top of page) |
 
-**Total: 181 bits.** Fits in LDA2 (192 bits max) with 11 bits spare.
+**Total: 192 bits / 24 bytes** (181 useful + 3 reserved + 8 CRC)
 
 ---
 
@@ -607,7 +683,10 @@ This is different from the Sensor packet (header `001`) and Short packet (header
 
 ```python
 def decode_rspb_packet(data: bytes, is_short: bool = False):
-    """Decode an RSPB Long (type 4) or Short (type 5) packet."""
+    """Decode an RSPB Long (type 4, LDA2 24B + CRC) or Short (type 5, LDK 16B) packet."""
+    if not is_short:
+        if len(data) != 24 or not verify_lda2(data):
+            return {'error': 'invalid LDA2 frame (size or CRC8)'}
     bits = int.from_bytes(data, 'big')
     total = len(data) * 8
     pos = 0
@@ -791,9 +870,12 @@ else:
 | 5 | 160 | MEAS20 blob | 20 bytes opaque u-blox data |
 | 165 | 7 | Battery | `(voltage_mV - 2700) / 20` |
 | 172 | 1 | Low battery | 1 = below threshold |
-| 173 | 19 | *(reserved)* | Zero-filled |
+| 173 | 11 | *(reserved)* | Zero-filled |
+| **184** | **8** | **CRC8** | Argos LDA2 CRC8 over bits 0..183 (see top of page) |
 
 **Total: 192 bits / 24 bytes (LDA2 modulation)**
+
+The MEASC12 variant (LDK, 128 bits) does **not** carry a firmware CRC — the SMD/KIM2 module adds its own.
 
 ### Decoding Example (Python)
 
@@ -801,7 +883,10 @@ else:
 import base64
 
 def decode_cloudlocate_packet(data: bytes):
-    """Decode an Argos CloudLocate packet (128 or 192 bits)."""
+    """Decode an Argos CloudLocate packet.
+    MEASC12 (LDK) = 16 bytes, no firmware CRC.
+    MEAS20  (LDA2) = 24 bytes, CRC8 at byte 23.
+    """
     bits = int.from_bytes(data, 'big')
     total = len(data) * 8
 
@@ -815,6 +900,8 @@ def decode_cloudlocate_packet(data: bytes):
         blob_bytes = 12
     elif format_id == 1:
         blob_bytes = 20
+        if len(data) != 24 or not verify_lda2(data):
+            return {'error': 'invalid LDA2 frame (size or CRC8)'}
     else:
         raise ValueError(f"Unknown CloudLocate format: {format_id}")
 
@@ -1043,21 +1130,22 @@ The **depth pile** is a FIFO queue (max 24 entries) that accumulates GPS fixes b
 ## How It Works
 
 1. Each GPS fix is pushed into the depth pile with a **burst counter** (number of times to retransmit)
-2. At TX time, the depth pile is split into segments of up to 4 entries
-3. Each segment becomes one Argos long packet
+2. At TX time, the depth pile is split into segments of up to **3 entries** (LDA2 long packet capacity after reserving the byte-23 CRC)
+3. Each segment becomes one Argos long packet (LDA2). Segments holding a single fix are emitted as short packets (LDK) instead.
 4. The retrieval cycles through segments round-robin
 
 ## Example
 
-With `ARGOS_DEPTH_PILE=16` and 16 accumulated fixes:
-- 4 segments of 4 fixes each
-- Message 1: fixes [12-15] (most recent)
-- Message 2: fixes [8-11]
-- Message 3: fixes [4-7]
-- Message 4: fixes [0-3] (oldest)
+With `ARGOS_DEPTH_PILE=16` and 16 accumulated fixes — split into `ceil(16/3)=6` segments:
+- Message 1: fixes [13-15] (3 fixes, LDA2 long)
+- Message 2: fixes [10-12] (3 fixes, LDA2 long)
+- Message 3: fixes [7-9]   (3 fixes, LDA2 long)
+- Message 4: fixes [4-6]   (3 fixes, LDA2 long)
+- Message 5: fixes [1-3]   (3 fixes, LDA2 long)
+- Message 6: fix [0]       (1 fix,  LDK short)
 
 With `ARGOS_DEPTH_PILE=1` (underwater model):
-- Each TX sends the latest fix only (short packet)
+- Each TX sends the latest fix only (short packet, LDK)
 - Maximizes freshness during limited surface time
 
 ## Sensor Depth Pile

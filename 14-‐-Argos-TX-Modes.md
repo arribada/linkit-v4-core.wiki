@@ -112,9 +112,14 @@ The simplest active mode. Transmit at a fixed periodic interval.
 | Condition | Packet | Modulation | Size |
 |-----------|--------|------------|------|
 | GNSS_EN=1, 1 fix | Short GNSS | LDK | 96 bits |
-| GNSS_EN=1, 2-4 fixes | Long GNSS | LDA2 | 224 bits |
+| GNSS_EN=1, 2-3 fixes | Long GNSS | LDA2 | 192 bits (incl. CRC8 byte) |
 | GNSS_EN=0 | Doppler | VLDA4 | 24 bits |
-| Sensor TX enabled | Sensor packet | LDA2 | ≤192 bits |
+| Sensor TX enabled | Sensor packet | LDA2 | 192 bits (184 data + CRC8 byte) |
+
+> Long GNSS now packs **3 fixes max** per LDA2 frame (down from 4). For
+> `ARGOS_DEPTH_PILE > 3`, the firmware emits `ceil(N/3)` packets to drain
+> the pile; slots holding a single fix become short LDK packets. See the
+> [Long Packet section in the Satellite Message Format wiki](10-‐-Satellite-Message-Format.md#12---long-packet-gnss-multi-fix).
 
 ---
 
@@ -313,8 +318,8 @@ With adaptive modulation (`ARP54=1`), the firmware automatically switches RCONF 
 | CloudLocate MEASC12 | LDK | 128 bits (16 bytes) | Phase 1 tick (raw snapshot) |
 | CloudLocate MEAS20 | LDA2 | 192 bits (24 bytes) | Phase 1 tick (raw snapshot) |
 | GNSS Short | LDK | 96 bits (12 bytes) | Phase 2 (single fix) |
-| GNSS Long | LDA2 | 224 bits (28 bytes) | Phase 2 (multi-fix depth pile) |
-| Sensor | LDA2 | ≤192 bits (24 bytes) | Phase 2 (GPS + sensors) |
+| GNSS Long | LDA2 | 192 bits (24 bytes, 3 fixes max + CRC8) | Phase 2 (multi-fix depth pile) |
+| Sensor | LDA2 | 192 bits (24 bytes, 184 data + CRC8) | Phase 2 (GPS + sensors) |
 
 After each TX, the firmware pre-switches to VLDA4 so the next surfacing's first Doppler can be sent without delay. Exception: if the GPS is still acquiring with a degraded PVT (next tick will likely be Fastloc/LDA2), the pre-switch is skipped to avoid unnecessary RCONF churn.
 

@@ -540,15 +540,16 @@ Three dedicated RSPB packet types (see [Satellite Message Format](10-Satellite-M
 
 | Type | Name | Modulation | Bits | When Used |
 |------|------|-----------|------|-----------|
-| 4 (`100`) | RSPB Long | LDA2 | 181 | Normal mode with GPS fix |
+| 4 (`100`) | RSPB Long | LDA2 | 192 (181 data + 3 reserved + 8 CRC) | Normal mode with GPS fix |
 | 5 (`101`) | RSPB Short | LDK | 122 | Normal mode, compact (configurable via RSP01) |
 | 6 (`110`) | RSPB Doppler | VLDA4 | 24 | Low battery / no GPS — bird status only |
 
-**RSPB Long (with GPS, 181 bits):**
+**RSPB Long (with GPS, 192-bit LDA2 frame):**
 ```
-[Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 29b][Thermistor 14b][AXL X 15b][AXL Y 15b][AXL Z 15b][Activity 8b][Mortality% 7b]
-  3 + 16 + 51 + 8 + 29 + 14 + 15 + 15 + 15 + 8 + 7 = 181 bits
+[Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 29b][Thermistor 14b][AXL X 15b][AXL Y 15b][AXL Z 15b][Activity 8b][Mortality% 7b][reserved 3b][CRC8 8b]
+  3 + 16 + 51 + 8 + 29 + 14 + 15 + 15 + 15 + 8 + 7 + 3 + 8 = 192 bits (24 bytes)
 ```
+The CRC8 covers bits 0..183. See [Satellite Message Format](10-‐-Satellite-Message-Format.md) for the algorithm.
 
 **RSPB Short (with GPS, 122 bits):**
 ```

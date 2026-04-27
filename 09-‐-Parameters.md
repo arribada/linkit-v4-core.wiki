@@ -560,7 +560,7 @@ RSPB-specific parameters (only on `BOARD=RSPB` builds).
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| RSP01 | RSPB_PACKET_FORMAT | 0 | **RSPB packet format.** 0 = RSPB Long (LDA2, 181 bits, full sensors + AXL XYZ), 1 = RSPB Short (LDK, 122 bits, compact). |
+| RSP01 | RSPB_PACKET_FORMAT | 0 | **RSPB packet format.** 0 = RSPB Long (LDA2, 192-bit frame: 181 data + 3 reserved + 8-bit CRC, full sensors + AXL XYZ), 1 = RSPB Short (LDK, 122 bits, compact). |
 
 ---
 
