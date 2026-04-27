@@ -13,10 +13,11 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 | Type ID | Binary | Name | Modulation | Max Bits | When Used |
 |---------|--------|------|------------|----------|-----------|
 | 0 | `000` | [GNSS Short](#11---short-packet-gnss-single-fix) | LDK | 96 | Single GPS fix + heading + altitude |
+| 0 | `000` | [GNSS Long](#12---long-packet-gnss-multi-fix) | LDA2 | 192 | Multi-fix GPS pile (header `000` shared with Short, disambiguated by 24B vs 12B size) |
 | 1 | `001` | [Sensor](#13---sensor-packet-gnss--sensors) | LDA2 | 192 | GPS + environmental sensors (LinkIt generic) |
 | 2 | `010` | [Fastloc](#18---fastloc-packet-degraded-gnss) | LDA2 | 192 | Degraded GPS fix + quality metadata (`GNP45=1`) |
 | 3 | `011` | [Doppler](#14---doppler-packet-no-gnss) | VLDA4 | 24 | No GPS, battery only |
-| 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 181 | RSPB: GPS + all sensors + AXL XYZ + mortality |
+| 4 | `100` | [RSPB Long](#15---rspb-long-packet) | LDA2 | 192 | RSPB: GPS + all sensors + AXL XYZ + mortality |
 | 5 | `101` | [RSPB Short](#16---rspb-short-packet) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
 | 6 | `110` | [RSPB Doppler](#17---rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
 | 7 | `111` | [CloudLocate](#19---cloudlocate-packet-raw-gnss-measurements) | LDK/LDA2 | 128/192 | Raw GNSS measurement blob for cloud positioning (`GNP45=2`) |
@@ -147,33 +148,82 @@ def decode_short_packet(data: bytes):
 
 > **Breaking change (firmware vNext):** previously 224 bits / 28 bytes with 4 GPS entries.
 > The 4th entry was already silently truncated by the SMD module to fit the 24-byte LDA2
-> frame, and the new firmware adds an 8-bit CRC at byte 23 — so GPS[3] is dropped
-> outright and the packet is now exactly 24 bytes.
+> frame, and the new firmware adds an 8-bit CRC at byte 23 + a 3-bit type header at bit 0
+> — so GPS[3] is dropped outright and the packet is now exactly 24 bytes.
 
 ### Bit Layout
 
 | Bit Offset | Width | Field | Notes |
 |------------|-------|-------|-------|
-| 0 | 5 | Day | Day of most recent fix |
-| 5 | 5 | Hour | |
-| 10 | 6 | Minute | |
-| 16 | 21 | GPS[0] Latitude | Most recent fix |
-| 37 | 22 | GPS[0] Longitude | |
-| 59 | 7 | GPS[0] Speed | |
-| 66 | 1 | Out-of-zone | |
-| 67 | 7 | Battery voltage | |
-| 74 | 1 | Low battery | |
-| 75 | 4 | Delta-time-loc | Time interval code between GPS entries |
-| 79 | 21 | GPS[1] Latitude | |
-| 100 | 22 | GPS[1] Longitude | |
-| 122 | 21 | GPS[2] Latitude | |
-| 143 | 22 | GPS[2] Longitude | |
-| 165 | 19 | *(reserved)* | Zero-padded |
+| 0 | 3 | Header | `0b000` (Type 0, shared with Short Packet) |
+| 3 | 5 | Day | Day of most recent fix |
+| 8 | 5 | Hour | |
+| 13 | 6 | Minute | |
+| 19 | 21 | GPS[0] Latitude | Most recent fix |
+| 40 | 22 | GPS[0] Longitude | |
+| 62 | 7 | GPS[0] Speed | |
+| 69 | 1 | Out-of-zone | |
+| 70 | 7 | Battery voltage | |
+| 77 | 1 | Low battery | |
+| 78 | 4 | Delta-time-loc | Time interval code between GPS entries |
+| 82 | 21 | GPS[1] Latitude | |
+| 103 | 22 | GPS[1] Longitude | |
+| 125 | 21 | GPS[2] Latitude | |
+| 146 | 22 | GPS[2] Longitude | |
+| 168 | 16 | *(reserved)* | Zero-padded |
 | 184 | 8 | CRC8 | Argos LDA2 CRC8 over bits 0..183 (see top of page) |
 
-**No header field** — the long packet is identified by its size (192 bits vs 96 for short).
+**Header `000` is shared with Short Packet** — receivers disambiguate by frame size: 12B LDK = Short, 24B LDA2 = Long. The two never coexist on the same modulation.
 
 GPS entries are stored **most recent first**. The time of GPS[N] = timestamp - (N * delta_time_loc).
+
+### Decoding Example (Python)
+
+```python
+def decode_gnss_long_packet(data: bytes):
+    """Decode a 24-byte GNSS Long packet (LDA2, 192 bits with CRC8 byte 23).
+    Header 000 is shared with Short Packet — call only when frame size = 24B.
+    """
+    if len(data) != 24 or not verify_lda2(data):
+        return {'error': 'invalid LDA2 frame (size or CRC8)'}
+
+    bits = int.from_bytes(data, 'big')
+    pos = 0
+    def extract(width):
+        nonlocal pos
+        v = (bits >> (192 - pos - width)) & ((1 << width) - 1)
+        pos += width
+        return v
+
+    if extract(3) != 0b000:
+        return {'error': 'unexpected header (expected 000)'}
+
+    result = {
+        'day': extract(5),
+        'hour': extract(5),
+        'minute': extract(6),
+        'gps': [],
+    }
+    # GPS[0] full
+    lat0, lon0 = extract(21), extract(22)
+    result['gps'].append({
+        'lat': decode_latitude(lat0),
+        'lon': decode_longitude(lon0),
+        'speed_m_s': extract(7) * 2000000 / 3600 / 1000,
+    })
+    result['out_of_zone'] = bool(extract(1))
+    result['battery_mV']  = extract(7) * 20 + 2700
+    result['low_battery'] = bool(extract(1))
+    result['delta_time_loc'] = extract(4)
+    # GPS[1..2] lat/lon only
+    for i in range(2):
+        lat, lon = extract(21), extract(22)
+        if lat == 0x1FFFFF and lon == 0x3FFFFF:
+            result['gps'].append(None)  # No fix in this slot
+        else:
+            result['gps'].append({'lat': decode_latitude(lat), 'lon': decode_longitude(lon)})
+    return result
+```
 
 ### Depth pile drainage
 
@@ -223,17 +273,21 @@ sensor packets always go on LDA2.
 
 | Bit Offset | Width | Field | Encoding |
 |------------|-------|-------|----------|
-| 0 | 5 | Day | *(no header — sensor packet has no 3-bit header on Argos)* |
-| 5 | 5 | Hour | |
-| 10 | 6 | Minute | |
-| 16 | 21 | Latitude | |
-| 37 | 22 | Longitude | |
-| 59 | 7 | Speed | |
-| 66 | 1 | Out-of-zone | |
-| 67 | 7 | Battery voltage | |
-| 74 | 1 | Low battery | |
+| 0 | 3 | Header | `0b001` (Type 1) — disambiguates Sensor from Long Packet |
+| 3 | 5 | Day | |
+| 8 | 5 | Hour | |
+| 13 | 6 | Minute | |
+| 19 | 21 | Latitude | |
+| 40 | 22 | Longitude | |
+| 62 | 7 | Speed | |
+| 69 | 1 | Out-of-zone | |
+| 70 | 7 | Battery voltage | |
+| 77 | 1 | Low battery | |
+| **78** | **5** | **Sensor mask** | MSB-first: ALS, PH, Pressure, SeaTemp, AXL (1=present, 0=absent) |
 
-**= 75 bits base**
+**= 83 bits base + mask** (3-bit header + 75 bits payload + 5-bit sensor mask). Sensor fields below are appended starting at bit 83 in the order **ALS → PH → Pressure → SeaTemp → AXL**, only for the bits set in the mask.
+
+The mask makes the packet **self-describing** — receivers no longer need an external sensor-config DB to decode sensor packets correctly.
 
 ### Sensor Fields (appended in order, only if sensor is enabled with TX mode)
 
@@ -268,22 +322,41 @@ sensor packets always go on LDA2.
 
 ### Size Examples
 
-| Configuration | Bits | Bytes |
-|---------------|------|-------|
-| GPS only | 75 | 10 |
-| GPS + Pressure | 75 + 29 = 104 | 13 |
-| GPS + Pressure + Thermistor + AXL(RSPB) | 75 + 29 + 14 + 8 = 126 | 16 |
-| GPS + Pressure + Thermistor + AXL(RSPB) + Mortality | 75 + 29 + 14 + 8 + 7 = 133 | 17 |
-| GPS + ALS + pH + Pressure + Sea Temp + AXL(full) | 75 + 17 + 14 + 29 + 21 + 67 = 223 | **truncated to 184 data bits + CRC** |
+Sizes below include the **3-bit Type 1 header + 5-bit sensor mask** (83-bit base).
+AXL temperature is included only when no other temperature source is in the packet
+(see redundancy rule above).
 
-If the total exceeds **184 data bits** (the LDA2 budget after reserving 8 bits
-for CRC8), the firmware progressively cuts:
+| Configuration | Bits |
+|---------------|------|
+| GPS only | 83 |
+| GPS + Pressure (Pressure carries its own temp) | 83 + 29 = 112 |
+| GPS + Pressure + AXL (AXL temp dropped, redundant with Pressure) | 83 + 29 + 53 = 165 |
+| GPS + AXL only (AXL temp kept, no other temp source) | 83 + 67 = 150 |
+| GPS + ALS + pH + Pressure + Sea Temp | 83 + 17 + 14 + 29 + 21 = 164 |
+| GPS + Pressure + Sea Temp + AXL (worst realistic combo, AXL activity truncated 8→6 bits) | 83 + 29 + 21 + 53 = 186 → activity truncated to fit 184 |
+| GPS + ALS + pH + Pressure + Sea Temp + AXL (extreme combo, severe truncation) | 83 + 17 + 14 + 29 + 21 + 53 = 217 | **truncated to 184 — avoid this combo in deployments** |
 
-1. **AXL temperature is dropped first** if AXL is enabled and including it
-   would push the data over 184 bits. A `DEBUG_WARN` is logged. AXL X/Y/Z and
-   activity are kept (these are the primary AXL signal).
-2. If still over 184 bits after the AXL-temp drop, the packet is truncated
-   at bit 184 with a warning.
+### AXL temperature redundancy rule
+
+When AXL is included in the packet, its die temperature (14 bits) is included only
+if **no other temperature source is in the packet**:
+
+- **Pressure present** → Pressure already carries its own temperature (14 bits at offset
+  Pressure+15). AXL temp is dropped.
+- **SeaTemp/Thermistor present** → temperature is provided by that 21-bit field.
+  AXL temp is dropped.
+- **Neither Pressure nor SeaTemp** → AXL temperature is the only temp source, kept.
+
+This rule is encoded by the firmware *and* re-derived by the decoder from the sensor mask
+— no extra bit needed in the mask. AXL field layout:
+
+- AXL_full (67 bits): temp(14) + X(15) + Y(15) + Z(15) + activity(8)
+- AXL_no_temp (53 bits): X(15) + Y(15) + Z(15) + activity(8)
+
+If the total still exceeds **184 data bits**, the firmware truncates from AXL activity
+LSBs (preserving XYZ as the primary AXL signal). The only realistic combo where this
+happens is `Pressure + SeaTemp + AXL`, which truncates AXL activity from 8 to 6 bits
+(range 0-63 instead of 0-255 — still usable).
 
 CRC8 is then appended at byte 23. The receiver decodes data from bit 0 up to
 the highest sensor offset enabled; bytes between the last data bit and byte 23
@@ -297,22 +370,23 @@ The RSPB bird tracker uses a **fixed sensor combination**: Pressure + Thermistor
 
 | Bit Offset | Width | Field | Encoding | Decode |
 |------------|-------|-------|----------|--------|
-| 0 | 5 | Day | Day of month (1-31) | |
-| 5 | 5 | Hour | Hour (0-23) | |
-| 10 | 6 | Minute | Minute (0-59) | |
-| 16 | 21 | Latitude | See [GPS Encoding](#16---gps-coordinate-encoding) | |
-| 37 | 22 | Longitude | See [GPS Encoding](#16---gps-coordinate-encoding) | |
-| 59 | 7 | Speed | `(gSpeed_mm_s * 3600) / 2000000` | `raw * 2000000 / 3600` mm/s |
-| 66 | 1 | Out-of-zone | 1 = outside geofence | |
-| 67 | 7 | Battery voltage | `(mV - 2700) / 20` | `raw * 20 + 2700` mV |
-| 74 | 1 | Low battery | 1 = below LB threshold | |
-| **75** | **15** | **Pressure (hPa)** | `pressure_hPa * 1000` | `raw / 1000.0` hPa |
-| **90** | **14** | **Pressure temp** | `(temp_C + 40) * 100` | `raw / 100.0 - 40.0` °C |
-| **104** | **14** | **Body temperature** | `(temp_C + 40) * 100` | `raw / 100.0 - 40.0` °C |
-| **118** | **8** | **AXL activity** | Raw (0-255) | `raw` |
-| **126** | **7** | **Mortality confidence** | Raw (0-100) | `raw` % |
+| 0 | 3 | Header | `0b001` (Type 1) | |
+| 3 | 5 | Day | Day of month (1-31) | |
+| 8 | 5 | Hour | Hour (0-23) | |
+| 13 | 6 | Minute | Minute (0-59) | |
+| 19 | 21 | Latitude | See [GPS Encoding](#16---gps-coordinate-encoding) | |
+| 40 | 22 | Longitude | See [GPS Encoding](#16---gps-coordinate-encoding) | |
+| 62 | 7 | Speed | `(gSpeed_mm_s * 3600) / 2000000` | `raw * 2000000 / 3600` mm/s |
+| 69 | 1 | Out-of-zone | 1 = outside geofence | |
+| 70 | 7 | Battery voltage | `(mV - 2700) / 20` | `raw * 20 + 2700` mV |
+| 77 | 1 | Low battery | 1 = below LB threshold | |
+| **78** | **15** | **Pressure (hPa)** | `pressure_hPa * 1000` | `raw / 1000.0` hPa |
+| **93** | **14** | **Pressure temp** | `(temp_C + 40) * 100` | `raw / 100.0 - 40.0` °C |
+| **107** | **14** | **Body temperature** | `(temp_C + 40) * 100` | `raw / 100.0 - 40.0` °C |
+| **121** | **8** | **AXL activity** | Raw (0-255) | `raw` |
+| **129** | **7** | **Mortality confidence** | Raw (0-100) | `raw` % |
 
-**Total: 133 bits / 17 bytes** — 59 bits free within the 192-bit LDA2 limit.
+**Total: 136 bits / 17 bytes** — 48 bits free before the byte-23 CRC8.
 
 #### Field Details
 
@@ -331,7 +405,10 @@ The RSPB bird tracker uses a **fixed sensor combination**: Pressure + Thermistor
 
 ```python
 def decode_rspb_sensor_packet(data: bytes):
-    """Decode a 17-byte RSPB sensor packet (133 bits)."""
+    """Decode a 24-byte RSPB sensor packet (LDA2, 192 bits with CRC8 byte 23)."""
+    if len(data) != 24 or not verify_lda2(data):
+        return {'error': 'invalid LDA2 frame (size or CRC8)'}
+
     bits = int.from_bytes(data, 'big')
     total = len(data) * 8
     pos = 0
@@ -343,6 +420,9 @@ def decode_rspb_sensor_packet(data: bytes):
         return val
 
     result = {}
+
+    # Type 1 header (3 bits = 0b001)
+    result['header'] = extract(3)
 
     # Time
     result['day']    = extract(5)
@@ -409,11 +489,11 @@ Output:
 ### Decoding Example (Python) — Generic Sensor Packet
 
 ```python
-def decode_sensor_packet(data: bytes, sensors: dict):
+def decode_sensor_packet(data: bytes, g_range: float = 2.0):
     """
-    Decode an Argos sensor packet (LDA2, 24 bytes).
-    sensors: dict of enabled sensors, e.g.:
-        {'pressure': True, 'thermistor': True, 'axl_rspb': True, 'mortality': True}
+    Decode a self-describing Argos sensor packet (LDA2, 24 bytes).
+    No external sensor config needed — the 5-bit mask at offset 78 tells the decoder
+    which sensors are present.
     """
     if len(data) != 24 or not verify_lda2(data):
         return {'error': 'invalid LDA2 frame (size or CRC8)'}
@@ -429,6 +509,10 @@ def decode_sensor_packet(data: bytes, sensors: dict):
         return val
 
     result = {}
+    # Type 1 header (3 bits = 0b001)
+    header = extract(3)
+    if header != 0b001:
+        return {'error': f'unexpected header {header:03b} (expected 001)'}
     result['day']       = extract(5)
     result['hour']      = extract(5)
     result['minute']    = extract(6)
@@ -442,28 +526,40 @@ def decode_sensor_packet(data: bytes, sensors: dict):
     result['battery_mV'] = extract(7) * 20 + 2700
     result['low_battery'] = bool(extract(1))
 
-    if sensors.get('als'):
+    # 5-bit sensor mask (MSB-first): ALS, PH, Pressure, SeaTemp, AXL
+    mask = extract(5)
+    has_als      = bool(mask & 0b10000)
+    has_ph       = bool(mask & 0b01000)
+    has_pressure = bool(mask & 0b00100)
+    has_seatemp  = bool(mask & 0b00010)
+    has_axl      = bool(mask & 0b00001)
+    result['sensor_mask'] = mask
+
+    if has_als:
         result['als_raw'] = extract(17)
-    if sensors.get('ph'):
+    if has_ph:
         result['ph'] = extract(14) / 1000.0
-    if sensors.get('pressure'):
+    if has_pressure:
         result['pressure_hPa'] = extract(15) / 1000.0
         result['pressure_temp_C'] = extract(14) / 100.0 - 40.0
-    if sensors.get('sea_temp'):
-        result['sea_temp_C'] = extract(21) / 1000.0 - 126.0
-    if sensors.get('thermistor'):
-        result['thermistor_C'] = extract(14) / 100.0 - 40.0
-    if sensors.get('axl_rspb'):
-        result['axl_activity'] = extract(8)
-    elif sensors.get('axl_full'):
-        g_range = sensors.get('g_range', 2.0)
-        result['axl_temp_C']  = extract(14) / 100.0 - 40.0
-        result['axl_x_g']     = extract(15) / 1000.0 - g_range
-        result['axl_y_g']     = extract(15) / 1000.0 - g_range
-        result['axl_z_g']     = extract(15) / 1000.0 - g_range
-        result['axl_activity'] = extract(8)
-    if sensors.get('mortality'):
-        result['mortality_confidence_pct'] = extract(7)
+    if has_seatemp:
+        # SeaTemp on LinkIt V4 (marine), Thermistor on RSPB — same 21-bit slot
+        result['sea_temp_or_thermistor_C'] = extract(21) / 1000.0 - 126.0
+    if has_axl:
+        # AXL temperature is included only if no other temperature source is present
+        # (Pressure and SeaTemp both carry temp data, so AXL temp would be redundant).
+        if not has_pressure and not has_seatemp:
+            result['axl_temp_C'] = extract(14) / 100.0 - 40.0
+        # XYZ + activity, with activity LSBs possibly truncated if budget exhausted.
+        result['axl_x_g'] = extract(15) / 1000.0 - g_range
+        result['axl_y_g'] = extract(15) / 1000.0 - g_range
+        result['axl_z_g'] = extract(15) / 1000.0 - g_range
+        # Read remaining bits up to bit 184 as activity (8 bits nominal, fewer if truncated).
+        activity_bits = min(8, 184 - pos)
+        if activity_bits > 0:
+            raw = extract(activity_bits)
+            result['axl_activity'] = raw << (8 - activity_bits)  # left-align if truncated
+            result['axl_activity_resolution_bits'] = activity_bits
 
     return result
 
