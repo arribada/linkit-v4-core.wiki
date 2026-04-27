@@ -1131,6 +1131,13 @@ GPS + environmental sensors with a **presence bitmask** indicating which sensors
 | 1 | Sea temp / Thermistor | 14 bits (slot is shared — the two sensors are mutually exclusive at build) |
 | 0 | Accelerometer | 67 bits (temp 14 + X/Y/Z 3×15 + activity 8) |
 
+> **Difference vs Argos sensor packet (§ 1.3)** : LoRa always emits AXL with its
+> die temperature (67 bits) because the EU868 payload budget is large enough.
+> Argos drops AXL temp when another temperature source is present (Pressure or
+> SeaTemp) to save 14 bits in the 184-bit LDA2 budget. The two protocols
+> therefore expose AXL slightly differently — decoders MUST follow the rule
+> appropriate to the radio they're decoding.
+
 **Fastloc quality block (60 bits):**
 
 | Bit Offset (local) | Width | Field |
@@ -1221,16 +1228,25 @@ Every packet the service emits is transmittable at the active DR. There is no fa
 
 # 3 - Depth Pile: Multi-Fix Aggregation
 
-The **depth pile** is a FIFO queue (max 24 entries) that accumulates GPS fixes between transmissions. The `ARGOS_DEPTH_PILE` parameter controls how many fixes are packed per message.
+The **depth pile** is a FIFO queue (max 24 entries) that accumulates GPS fixes between transmissions. The `ARGOS_DEPTH_PILE` parameter controls how many fixes are packed per message. The per-segment cap depends on the active radio:
+
+| Radio | Per-segment cap | Constraint |
+|---|---|---|
+| **Argos LDA2** (long packet) | **3 fixes** | 24-byte LDA2 frame minus CRC8 byte 23 |
+| **LoRa DR0-DR2** (51 B) | **7 fixes** | computed by `LoRaPacketBuilder::max_gps_entries(51)` |
+| **LoRa DR3** (115 B) | **15 fixes** | hard-capped by 4-bit count field |
+| **LoRa DR4-DR5** (222 B) | **15 fixes** | same 4-bit cap |
+
+Argos calls `retrieve_gps(depth)` (default cap = 3). LoRa calls `retrieve_gps(depth, max_entries)` with the DR-derived cap.
 
 ## How It Works
 
 1. Each GPS fix is pushed into the depth pile with a **burst counter** (number of times to retransmit)
-2. At TX time, the depth pile is split into segments of up to **3 entries** (LDA2 long packet capacity after reserving the byte-23 CRC)
-3. Each segment becomes one Argos long packet (LDA2). Segments holding a single fix are emitted as short packets (LDK) instead.
+2. At TX time, the depth pile is split into segments sized to the radio's per-segment cap (3 for Argos, 7-15 for LoRa).
+3. Each segment becomes one TX packet. On Argos, segments holding a single fix are emitted as short packets (LDK) instead of long (LDA2).
 4. The retrieval cycles through segments round-robin
 
-## Example
+## Example — Argos LDA2
 
 With `ARGOS_DEPTH_PILE=16` and 16 accumulated fixes — split into `ceil(16/3)=6` segments:
 - Message 1: fixes [13-15] (3 fixes, LDA2 long)
@@ -1240,8 +1256,17 @@ With `ARGOS_DEPTH_PILE=16` and 16 accumulated fixes — split into `ceil(16/3)=6
 - Message 5: fixes [1-3]   (3 fixes, LDA2 long)
 - Message 6: fix [0]       (1 fix,  LDK short)
 
+## Example — LoRa DR0 (51 B)
+
+Same `ARGOS_DEPTH_PILE=16` over LoRa DR0 — split into `ceil(16/7)=3` segments:
+- Message 1: fixes [9-15] (7 fixes, GPS Multi)
+- Message 2: fixes [2-8]  (7 fixes, GPS Multi)
+- Message 3: fixes [0-1]  (2 fixes, GPS Multi)
+
+LoRa drains the same pile in fewer TX cycles thanks to the larger payload budget.
+
 With `ARGOS_DEPTH_PILE=1` (underwater model):
-- Each TX sends the latest fix only (short packet, LDK)
+- Each TX sends the latest fix only (short packet on Argos, GPS Single on LoRa)
 - Maximizes freshness during limited surface time
 
 ## Sensor Depth Pile
