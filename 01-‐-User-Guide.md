@@ -150,8 +150,8 @@ Parameters are read and written using DTE commands. The most common parameters:
 |-----------|-----|-------------|---------------|
 | Underwater Enable | UNP01 | Enable surface/dive detection | 1 |
 | Detection Source | UNP10 | 0=SWS, 1=Pressure, 2=GNSS, 3=SWS+GNSS | 0 (SWS) |
-| Sampling Freq (surface) | UNP04 | Seconds between SWS samples at surface | 10 |
-| Sampling Freq (underwater) | UNP03 | Seconds between SWS samples underwater | 2 |
+| Sampling Freq (surface) | UNP04 | Seconds between SWS samples at surface (FLOAT, ≥ 0.1) | 10 |
+| Sampling Freq (underwater) | UNP03 | Seconds between SWS samples underwater (FLOAT, ≥ 0.1, e.g. `0.1` = 100 ms) | 2 |
 
 ## Battery Management
 

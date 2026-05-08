@@ -79,14 +79,36 @@ PARMW ARP44 0           # SURFACING_BURST_MAX_MSG = 0 (unlimited status bursts)
 PARMW ARP46 1           # SENSOR_TX_ENABLE = true (GPS + AXL + sensors in one packet)
 
 # === Nominal TX interval (after GNSS fix acquired) ===
-PARMW ARP03 120         # TR_NOM = 120s (TX every 2 min when surfaced with GPS)
+PARMW ARP05 120         # TR_NOM = 120s (TX every 2 min when surfaced with GPS)
 
 # === Dry time before TX ===
 PARMW UNP02 3           # DRY_TIME_BEFORE_TX = 3s (minimal delay)
 
 # === Depth pile (multi-GPS) ===
-PARMW ARP05 4           # DEPTH_PILE = 4 (accumulate 4 GPS entries)
+PARMW ARP16 4           # ARGOS_DEPTH_PILE = 4 (accumulate 4 GPS entries per packet)
 ```
+
+> **Note** — `ARGOS_DEPTH_PILE` (ARP16) is also used by the LoRa stack despite the
+> "ARGOS_" prefix. It governs how many of the latest GPS fixes are packed into a
+> LoRa GPS_MULTI v2 packet (max **5** on DR0-2, **13** on DR3, **15** on DR4-5).
+> The legacy DTE param `GNSS_NBLASTFIX_TOSEND` was removed in v4.x — use
+> `ARGOS_DEPTH_PILE` instead. Some GUIs may still display "GNSS_NBLASTFIX_TOSEND"
+> but should internally map to the same DTE key `ARP16`.
+
+> **Bounded depth pile (v4.x)** — `ARGOS_DEPTH_PILE` now also limits the
+> *effective* in-RAM capacity of the pile (previously it was hardcoded to 24 and
+> the param only controlled retrieval slot rotation). When a new fix arrives on a
+> full pile, the oldest entry is evicted via FIFO `pop_front()` **even if its
+> retry burst is not yet complete**. This is intentional — short turtle
+> surfacings cannot finish a full retry burst, so we prefer fresh data over stale
+> retries. To keep zero retry loss, set `ARGOS_DEPTH_PILE ≥ NTRY_PER_MESSAGE × (fix arrival rate / TX rate)`.
+
+> **GPS_MULTI v2 (breaking change v4.x)** — the per-packet timestamp encoding
+> switched from a single 4-bit `delta_time_loc` global field to a per-entry
+> 16-bit `DELTA_T_MIN` (minutes-back). Entries are now emitted **newest-first**.
+> This fixes timestamp reconstruction when surfacings are irregular. The server
+> decoder MUST be updated before flashing firmware that emits this format — see
+> [Satellite Message Format § 2.2](10-‐-Satellite-Message-Format.md#22---gps-multi-v2-0b001).
 
 ### Timing Breakdown — Fastest Path (ABP + DR5 + Standby)
 
@@ -173,19 +195,284 @@ SATVF
 
 ## DR Trade-offs for Turtle Deployments
 
-| DR | SF | Air Time (51B) | Range (LOS) | Max Payload | Best For |
-|----|-----|---------------|-------------|-------------|----------|
-| **DR5** | SF7 | **~100ms** | ~2-3 km | 222 bytes | **Gateway proche** (<3km) |
-| **DR4** | SF8 | ~200ms | ~4-5 km | 222 bytes | Gateway à portée moyenne |
-| **DR3** | SF9 | ~400ms | ~6-8 km | 115 bytes | **Compromis recommandé** |
-| DR2 | SF10 | ~800ms | ~8-10 km | 51 bytes | Gateway lointaine |
-| DR1 | SF11 | ~1.5s | ~10-12 km | 51 bytes | Couverture étendue |
-| DR0 | SF12 | ~2.5s | ~12-15 km | 51 bytes | Portée maximale |
+| DR | SF / BW | Sensibilité | Max payload PHY | Payload app *(−13 B MAC)* | **Portée LoS marine** | ToA max payload | Off-time 1 % DC | Best for |
+|----|---------|-------------|-----------------|---------------------------|-----------------------|-----------------|------------------|----------|
+| **DR0** | SF12/125 kHz | **−137 dBm** | 51 B | ~38 B | **15-30 km** *(jusqu'à 50 km)* | ~2.5 s | ~250 s | Portée maximale, peu de TX/h |
+| DR1 | SF11/125 kHz | −134.5 dBm | 51 B | ~38 B | 12-20 km | ~1.5 s | ~150 s | Couverture étendue |
+| DR2 | SF10/125 kHz | −132 dBm | 51 B | ~38 B | 8-15 km | ~700 ms | ~70 s | Gateway lointaine |
+| **DR3** | SF9/125 kHz  | −129 dBm | **115 B** | ~102 B | **6-10 km** | ~640 ms (112 B) | ~64 s | **Compromis recommandé** + plancher MEAS50 |
+| DR4 | SF8/125 kHz  | −126 dBm | 222 B | ~209 B | 3-6 km | ~330 ms (129 B) | ~33 s | Gateway à portée moyenne |
+| **DR5** | SF7/125 kHz  | −123 dBm | 222 B | ~209 B | **2-4 km** | ~180 ms (129 B) | ~18 s | **Gateway proche** (< 3 km), max TX/h |
 
-**Recommandation :**
-- **Gateway à < 5km** (port, côte) → **DR5** (SF7) — TX en ~100ms
-- **Gateway à 5-10km** → **DR3** (SF9) — bon compromis
-- **Gateway éloignée** (> 10km) → **DR0-DR1** — mais temps TX long, risque de dépasser le surfacing
+> **Voir tableau complet** (avec ToA status / GNSS Multi par count, lecture pratique par profil de tortue) → [Satellite Message Format § 2.6](10-‐-Satellite-Message-Format#26---lora-data-rate-vs-packet-size-range--time-on-air).
+
+**Recommandation par scénario :**
+- **Gateway côtière proche** (< 3 km, lagon/bouée) → **DR5** — 15 fixes / packet, 18 s entre TX, idéal pour bursts rapides
+- **Gateway côtière moyenne** (3-8 km) → **DR3** — 13 fixes / packet, plancher pour MEAS50 fastloc
+- **Gateway haute mer / longue portée** (> 10 km) → **DR0-DR1** — 5 fixes / packet, mais ~2-4 min cooldown entre TX
+- **Avec MEAS50 (CloudLocate fastloc 50 B) activé** → DR3 minimum imposé par le firmware (auto-bump)
+
+---
+
+## DCS — Duty Cycle Setting (réglementation EU868)
+
+### Pourquoi le DCS existe
+
+ETSI EN 300 220 impose en bande EU868 :
+
+| Sous-bande | Fréquences | Duty cycle max |
+|---|---|---|
+| g1 | 868.0 – 868.6 MHz | **1 %** |
+| g2 | 868.7 – 869.2 MHz | 0.1 % |
+| **g3** | **869.4 – 869.65 MHz** | **10 %** *(canal alternatif rare)* |
+| g4 | 869.7 – 870.0 MHz | 1 % |
+
+Les canaux LoRaWAN par défaut (868.1, 868.3, 868.5 MHz puis 867.1-867.9) tombent dans **g1** → **1 % duty cycle obligatoire**. Concrètement, après chaque TX, le module doit attendre **99 × ToA** avant de pouvoir réémettre sur la même sous-bande.
+
+> ⚠️ La régulation s'applique au **transmetteur** (le tag), pas au réseau. Que tes gateways soient à toi, à TTN, à un opérateur privé : ETSI s'applique pareil. Posséder la gateway ne te dispense pas du 1 %.
+
+### Comment le firmware applique DCS
+
+Le compile-time flag `LORA_DCS_ENABLE` (default **ON**) envoie `AT+DCS=1` au RAK3172 pendant la phase `state_configure` ([lora_rak3172.cpp:639](../../ports/nrf52840/core/hardware/lora_rak3172/lora_rak3172.cpp#L639)). Le module **enforce alors lui-même** la limite ETSI :
+
+- Avant chaque `AT+SEND`, le RAK3172 vérifie le budget airtime restant sur la sous-bande
+- Si le budget est insuffisant, retourne `AT_DUTYCYCLE_RESTRICTED` (ou différé selon la version RUI3)
+- Le service LoRa reçoit `KineisEventDeviceError` → backoff exponentiel ([lora_tx_service.cpp:770](../../core/services/lora_tx_service.cpp#L770))
+
+**Impact pratique côté firmware** :
+- Le compteur `m_status_burst_count` est incrémenté **avant** TX → un packet droppé pour DCS compte quand même dans `SURFACING_BURST_MAX_MSG`
+- Le `burst_counter` du fix est décrémenté dans `retrieve()` **avant** TX → un retry est consommé même si DCS bloque
+
+⇒ Conséquence : à DR < 5 avec un surfacing burst rapide (INIT=5/STEP=1), une partie des packets est silencieusement perdue. Voir tableau ci-dessous pour ajuster.
+
+### Conformité du surfacing burst selon DR
+
+Avec config par défaut (`INIT=5 s`, `STEP=1 s`, `MAX=30 s`) et un status packet de 2 B (~15 B PHY) :
+
+| DR | Off-time 1 % | Gap min burst (5 s) | Conformité Phase 1 | Recommandation |
+|----|--------------|---------------------|--------------------|----------------|
+| DR0 | ~98 s | 5 s | ❌ tous gaps insuffisants | Allonger : `INIT=120, STEP=10, MAX=300` |
+| DR1 | ~65 s | 5 s | ❌ | `INIT=90, STEP=10, MAX=180` |
+| DR2 | ~37 s | 5 s | ❌ | `INIT=60, STEP=5, MAX=120` |
+| DR3 | ~16 s | 5 s | ⚠️ #1→#3 droppés | `INIT=20, STEP=2, MAX=60` |
+| DR4 | ~10 s | 5 s | ⚠️ #1→#5 droppés | `INIT=10, STEP=2, MAX=30` |
+| **DR5** | **~5 s** | **5 s** | **✅ tout juste OK** | défauts conviennent |
+
+### Désactiver DCS — uniquement en test
+
+```bash
+# Build sans DCS — ILLÉGAL en déploiement EU
+cmake -DLORA_RAK3172=ON -DLORA_DCS_ENABLE=OFF ...
+```
+
+Cas d'usage légitimes : tests RF en cage de Faraday, certification interne, mesures de portée en champ contrôlé. **Jamais en déploiement terrain en EU868**.
+
+> Détail compile-flag complet → voir section [`LORA_DCS_ENABLE`](#lora_dcs_enable-default-on) plus bas.
+
+---
+
+## Choisir son réseau LoRaWAN — TTN vs privé
+
+| Aspect | **TTN public** | **Réseau privé (ChirpStack via WisDM)** |
+|---|---|---|
+| Couverture multi-gateways | ✅ Communauté + roaming | ❌ Tes gateways uniquement |
+| Coût | Gratuit (Community) ou TTS Enterprise (payant) | Gratuit en self-hosted |
+| Fair Use Policy | **30 s airtime / device / jour** + 10 downlinks | **Aucune** — tu décides |
+| Hébergement NS | Cloud TTI | Sur la gateway (WisGate Edge) ou serveur perso |
+| Internet requis | ✅ permanent côté gateway | ❌ optionnel (NS local sur gateway) |
+| ETSI EN 300 220 (DCS 1 %) | ✅ s'applique | ✅ s'applique (rien ne change) |
+| Gestion à distance | ✅ via TTI Console | ✅ via WisDM + ChirpStack UI |
+| Idéal pour | Tortue côtière dans zone TTN couverte | Bateau de recherche, déploiement isolé, projet long |
+
+**Règle d'or** : ETSI s'applique dans les deux cas. La différence porte uniquement sur la couche applicative (qui fait l'AS/NS et ses propres limites).
+
+---
+
+## Configuration recommandée — TTN (réseau public)
+
+### Côté firmware (DTE commands)
+
+Profile **"côtier MEAS50 + GNSS Multi"**, conforme ETSI + Fair Use TTN :
+
+```bash
+# === Identité ===
+PARMW LRP07 1                  # LORA_NJM = OTAA (recommandé TTN)
+PARMW LRP08 4                  # LORA_BAND = EU868
+PARMW LRP09 0                  # LORA_CLASS = A
+
+# === Radio (fixe pour respecter Fair Use 30 s/jour) ===
+PARMW LRP10 3                  # LORA_DR = 3 (SF9, 6-10 km LoS, plancher MEAS50)
+PARMW LRP11 0                  # LORA_ADR = 0 (FIXÉ — évite que TTN ADR pousse vers DR0)
+PARMW LRP12 0                  # LORA_TXP = 0 (max 14 dBm)
+PARMW LRP13 0                  # LORA_CFM = 0 (unconfirmed — évite quota downlink TTN)
+
+# === Surfacing burst conforme DR3 (off-time 64 s pour MAX payload) ===
+PARMW SBP01 20                 # SURFACING_BURST_INIT_S
+PARMW SBP02 5                  # SURFACING_BURST_STEP_S
+PARMW SBP03 90                 # SURFACING_BURST_MAX_S
+PARMW SBP04 4                  # SURFACING_BURST_MAX_MSG (limite quota Fair Use)
+
+# === Phase 2 GNSS ===
+PARMW ARP05 90                 # TR_NOM = 90 s (> 64 s off-time DR3)
+PARMW ARP16 4                  # ARGOS_DEPTH_PILE = 4 fixes / packet
+PARMW NTRY01 3                 # NTRY_PER_MESSAGE = 3
+
+# === Fastloc CloudLocate MEAS50 ===
+PARMW GNP45 1                  # GNSS_FASTLOC_MODE = CLOUDLOCATE
+PARMW GNP46 2                  # GNSS_CLOUDLOCATE_FORMAT = MEAS50
+```
+
+### Budget Fair Use TTN à DR3 + ce profile
+
+- Status packet (~2 B) : ToA ~165 ms
+- GNSS Multi 4 fixes (~38 B) : ToA ~330 ms
+- MEAS50 (52 B) : ToA ~430 ms
+
+Tortue type 4 surfaces / jour avec 1 status + 1 GNSS Multi par surface :
+- 4 × (165 + 330) ms ≈ **2 s/jour** → **largement sous le quota TTN 30 s/jour** ✅
+
+### Côté TTN Console
+
+Dans la Device → **General settings** :
+- **LoRaWAN version** : `1.0.3`
+- **Regional Parameters** : `RP001 1.0.3 revision A`
+- **Frequency plan** : `Europe 863-870 MHz (SF9 for RX2 - recommended)`
+- **Resets frame counters** : ⚠️ `OFF` (en OTAA, pas besoin) — `ON` uniquement si ABP avec resets fréquents
+- **RX2 data rate** : `3` (SF9, match config RAK3172)
+- **RX2 frequency** : `869.525 MHz`
+
+Activation **OTAA** recommandée sur TTN (gestion clés simplifiée). Voir détails section [TTN Device Configuration](#ttn-the-things-network-device-configuration).
+
+---
+
+## Configuration recommandée — Réseau privé (ChirpStack via WisDM)
+
+### Architecture
+
+```
+[Tracker] ──── LoRa EU868 ────► [Ta gateway RAK]
+                                       │
+                                       │ packet forwarder (UDP/MQTT/BasicStation)
+                                       │
+                                       ▼
+                          [ChirpStack v4]
+                          (WisGate Edge built-in OU serveur perso)
+                                       │
+                                       │ HTTP / MQTT / gRPC integration
+                                       ▼
+                            [Ton backend / GUI]
+```
+
+**WisDM** = console RAK pour pousser la config aux gateways à distance (sélection du packet forwarder, destination NS, mise à jour firmware OTA, monitoring santé). Il **n'est pas le NS** — il configure juste où la gateway envoie ses uplinks.
+
+### Étapes setup
+
+1. **Gateway** : RAK7268V2 / RAK7289 / WisGate Edge series
+2. **WisDM** :
+   - Inscris la gateway dans WisDM (`https://wisdm.rakwireless.com`)
+   - Push la config "ChirpStack local" si gateway compatible (WisGateOS embarque ChirpStack)
+   - **OU** push la config "Custom UDP packet forwarder" pointant vers ton ChirpStack serveur
+3. **ChirpStack** :
+   - Crée un tenant, application, device-profile (cf. ci-dessous)
+   - Inscris ton tracker (DevEUI, AppEUI, AppKey en OTAA — ou DevAddr/keys en ABP)
+4. **Tracker** : configure les credentials qui matchent ChirpStack (`PARMW LRP01-LRP06`)
+
+### Device-profile ChirpStack recommandé
+
+```yaml
+# Device-profile : "TurtleTracker_LoRaWAN_1.0.3"
+mac_version: "1.0.3"
+reg_params_revision: "A"
+region: "EU868"
+factory_preset_freqs: []          # standard EU868 channels
+supports_class_b: false
+supports_class_c: false
+supports_join: true               # OTAA
+mac_settings:
+  rx1_delay: 1
+  rx1_dr_offset: 0
+  rx2_dr: 3                       # SF9
+  rx2_freq: 869525000
+adr:
+  enabled: true
+  algorithm: "default"
+  min_dr: 3                       # FLOOR — protège ton timing burst
+  max_dr: 5                       # CAP — accélère si proche gateway
+adr_ack_limit: 64
+adr_ack_delay: 32
+class_b: { enabled: false }
+class_c: { enabled: false }
+```
+
+### Côté firmware (DTE commands)
+
+Profile **"côtier MEAS50 + ADR adaptatif"** — tu peux te permettre ADR car ton NS privé n'a pas de limite Fair Use, et le `min_dr=3` du device-profile garantit que le timing burst reste valide même au pire cas :
+
+```bash
+# === Identité ===
+PARMW LRP07 1                  # LORA_NJM = OTAA
+PARMW LRP08 4                  # LORA_BAND = EU868
+PARMW LRP09 0                  # LORA_CLASS = A
+
+# === Radio avec ADR (NS optimise SF/TXP au fil du temps) ===
+PARMW LRP10 3                  # LORA_DR = 3 (départ, NS peut pousser jusqu'à 5)
+PARMW LRP11 1                  # LORA_ADR = 1 (ON — convergence sur la zone tortue)
+PARMW LRP12 0                  # LORA_TXP = 0 (max 14 dBm, ADR peut le baisser)
+PARMW LRP13 0                  # LORA_CFM = 0
+
+# === Surfacing burst conforme DR3 worst case (= ADR floor) ===
+PARMW SBP01 20                 # SURFACING_BURST_INIT_S
+PARMW SBP02 5                  # SURFACING_BURST_STEP_S
+PARMW SBP03 90                 # SURFACING_BURST_MAX_S
+PARMW SBP04 8                  # SURFACING_BURST_MAX_MSG = 8 (pas de Fair Use)
+
+# === Phase 2 GNSS — TX plus fréquent autorisé sans Fair Use ===
+PARMW ARP05 90                 # TR_NOM = 90 s
+PARMW ARP16 8                  # ARGOS_DEPTH_PILE = 8 (max ~88 B, fits DR3)
+PARMW NTRY01 3
+
+# === Fastloc CloudLocate ===
+PARMW GNP45 1                  # GNSS_FASTLOC_MODE = CLOUDLOCATE
+PARMW GNP46 2                  # GNSS_CLOUDLOCATE_FORMAT = MEAS50
+```
+
+### Avantages du privé pour un projet tortue
+
+- Pas de quota Fair Use → bursts plus longs (`MAX_MSG=8` au lieu de 4)
+- Depth pile plus profonde possible (8 au lieu de 4) → meilleur historique par packet
+- ADR utilisable sans risque de drop arbitraire par TTN
+- Possibilité d'algorithme ADR custom (Lua/JS dans ChirpStack v4) — voir section ADR custom plus bas
+- Données restent chez toi (RGPD plus simple si publication scientifique)
+
+### Notes WisDM
+
+- WisDM ne change rien à la conformité ETSI : ton tracker reste soumis au DCS 1 %
+- WisDM permet de pousser des **config OTA** aux gateways en flotte — utile si tu déploies plusieurs sites
+- WisDM gère la mise à jour firmware OTA des gateways RAK (gain énorme en maintenance)
+- Compatible BasicStation (recommandé) ou Semtech UDP packet forwarder (legacy)
+
+### Algorithme ADR custom (ChirpStack v4)
+
+Pour une tortue mobile lente, un ADR plus agressif vers DR5 quand SNR > 15 dB peut être bénéfique :
+
+```lua
+-- ChirpStack ADR custom plugin (Lua)
+function handle(req)
+  local margin = req.snr_margin
+  local current_dr = req.dr
+
+  -- SNR excellent → push DR5 rapidement
+  if margin > 15 and current_dr < 5 then
+    return { dr = math.min(current_dr + 2, 5), tx_power = 0, nb_trans = 1 }
+  end
+  -- SNR moyen → DR4
+  if margin > 5 then
+    return { dr = math.max(3, math.min(current_dr, 4)), tx_power = 0, nb_trans = 1 }
+  end
+  -- SNR faible → reste au plancher DR3
+  return { dr = 3, tx_power = 0, nb_trans = 1 }
+end
+```
 
 ---
 

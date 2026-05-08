@@ -49,8 +49,9 @@ PARMW GNP21 1           # ASSIST_NOW_OFFLINE_EN = true
 #                         Éphémérides offline stockées en flash (14 jours)
 
 # === Période d'acquisition nominale ===
-PARMW ARP03 600         # DLOC_ARG_NOM = 600s (10 min, après premier fix)
-#                         Pour LoRa agressif : 120s (2 min)
+PARMW ARP11 1           # DLOC_ARG_NOM = index 1 → 600s (10 min, après premier fix)
+#                         AQPERIOD encoding (index 1=10min, 2=15min, 3=30min, …)
+#                         Pour LoRa agressif : index 11 → 60s (1 min)
 
 # === Filtrage qualité ===
 PARMW GNP30 1           # GNSS_HDOP_FILTER_EN = true
@@ -153,7 +154,7 @@ PARMW GNP31 4           # HDOP_THR = 4.0 (relâché, fix rapide)
 PARMW GNP33 25          # HACC_THR = 25m (relâché)
 PARMW GNP10 60          # ACQ_TIMEOUT = 60s (abort si pas de fix)
 PARMW GNP04 1           # AXL pre-trigger = ACTIVÉ (compense absence Doppler)
-PARMW ARP03 120         # TR_NOM = 120s (TX plus fréquent car pas de Doppler)
+PARMW ARP05 120         # TR_NOM = 120s (TX plus fréquent car pas de Doppler)
 ```
 
 ### KIM2 (Argos via UART)

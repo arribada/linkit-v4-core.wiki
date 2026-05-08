@@ -1092,21 +1092,47 @@ Single GPS fix with full metadata.
 
 **Total: 108 bits (14 bytes)**
 
-## 2.2 - GPS Multi (`0b001`)
+## 2.2 - GPS Multi v2 (`0b001`)
 
-Multiple GPS entries. First entry is full (86 bits), subsequent entries are delta (50 bits each: lat + lon + speed only).
+> **⚠️ Breaking change vs v1** : the previous layout used a single 4-bit
+> `delta_time_loc` field derived from the GPS acquisition period (`DLOC_ARG_NOM`)
+> and ordered entries oldest-first. v2 emits **newest-first** with a per-entry
+> 16-bit minutes-back delta, which fixes timestamp reconstruction for irregular
+> surfacing patterns (turtles). Server decoders must be updated before flashing
+> firmware that emits this format.
+
+Multiple GPS entries, **most recent first**. The first entry is a full record
+(86 bits with absolute timestamp). Each subsequent entry adds 66 bits: lat + lon
++ speed + a 16-bit `DELTA_T_MIN` field giving how many minutes earlier that fix
+occurred relative to the previous entry.
 
 | Bit Offset | Width | Field |
 |------------|-------|-------|
 | 0 | 14 | Header (type=001 + flags + voltage) |
 | 14 | 4 | GPS count (N, 1-15) |
-| 18 | 4 | Delta-time-loc code |
-| 22 | 86 | GPS[0] — full entry (day/hour/min/lat/lon/speed/heading/alt/numSV) |
-| 108 | 50 | GPS[1] — delta (lat/lon/speed) |
-| 158 | 50 | GPS[2] — delta |
-| ... | 50 | GPS[N-1] — delta |
+| 18 | 86 | GPS[0] — newest, full entry (day/hour/min/lat/lon/speed/heading/alt/numSV) |
+| 104 | 66 | GPS[1] — older delta (lat/lon/speed/**DELTA_T_MIN**) |
+| 170 | 66 | GPS[2] — older delta |
+| ... | 66 | GPS[N-1] — oldest delta |
 
-**Size: 108 + (N-1) × 50 bits.** N is hard-capped to 15 (4-bit counter). Entries are auto-trimmed to fit the current DR max payload — see § 2.6.
+**Size: 104 + (N-1) × 66 bits.** N is hard-capped to 15 (4-bit counter).
+Entries are auto-trimmed to fit the current DR max payload — see § 2.6.
+
+### Reconstructing timestamps (decoder)
+
+```
+t(0) = absolute timestamp from full entry (day/hour/min, current month/year inferred)
+t(i) = t(i-1) − DELTA_T_MIN(i) × 60      for i = 1..N-1
+```
+
+### Edge cases
+
+- `DELTA_T_MIN = 0` — two fixes within the same minute (rounded down).
+- `DELTA_T_MIN = 0xFFFF` — sentinel meaning "≥ ~45 days" (clamp). Improbable in
+  nominal turtle missions; flag as a data-quality warning if seen.
+- Invalid (no-fix) entry — `LAT = 0x1FFFFF`, `LON = 0x3FFFFF`, `SPEED = 0x7F`.
+  The 16-bit `DELTA_T_MIN` remains valid.
+- `count = 1` — packet is just header + count + full entry (104 bits = 13 bytes).
 
 ## 2.3 - Sensor (`0b010`)
 
@@ -1191,18 +1217,46 @@ MEAS50 (52 B) **exceeds the EU868 DR0-2 max payload (51 B)**. The driver auto-bu
 
 The blob is opaque and must be forwarded to the u-blox CloudLocate API for position resolution (same as Argos, see [section 1.9](#19---cloudlocate-packet-raw-gnss-measurements)).
 
-## 2.6 - LoRa Data Rate vs Packet Size
+## 2.6 - LoRa Data Rate vs Packet Size, Range & Time-on-Air
 
-EU868 MAC payload limits and what fits:
+### Tableau complet EU868 — radio + capacité packet
 
-| DR | SF | Max MAC payload | GPS Multi entries | Sensor max | CloudLocate max |
-|----|-----|-----------------|-------------------|-----------|-----------------|
-| DR0 | SF12 | 51 B | 7 | 39 B ✅ | MEAS20 (22 B) |
-| DR1 | SF11 | 51 B | 7 | 39 B ✅ | MEAS20 |
-| DR2 | SF10 | 51 B | 7 | 39 B ✅ | MEAS20 |
-| DR3 | SF9  | 115 B | 15 (counter cap) | 39 B ✅ | **MEAS50 ✅** |
-| DR4 | SF8  | 222 B | 15 (counter cap) | 39 B ✅ | MEAS50 |
-| DR5 | SF7  | 222 B | 15 (counter cap) | 39 B ✅ | MEAS50 |
+| DR | SF / BW | Sensibilité RX | Max payload PHY | Payload app *(après MAC -13 B)* | **Portée LoS marine** | ToA status (2 B) | ToA max payload | Off-time 1 % DC après TX max |
+|----|---------|---------------|-----------------|-------------------------------|----------------------|------------------|-----------------|------------------------------|
+| **DR0** | SF12 / 125 kHz | **−137 dBm** | 51 B | ~38 B | **15-30 km** *(jusqu'à 50 km gateway élevée)* | ~990 ms | ~2.5 s | **~250 s** (~4 min) |
+| **DR1** | SF11 / 125 kHz | −134.5 dBm | 51 B | ~38 B | 12-20 km | ~660 ms | ~1.5 s | ~150 s (~2.5 min) |
+| **DR2** | SF10 / 125 kHz | −132 dBm | 51 B | ~38 B | 8-15 km | ~370 ms | ~700 ms | ~70 s |
+| **DR3** | SF9 / 125 kHz  | −129 dBm | **115 B** | ~102 B | **6-10 km** | ~165 ms | ~640 ms (112 B) | ~64 s |
+| **DR4** | SF8 / 125 kHz  | −126 dBm | 222 B | ~209 B | 3-6 km | ~100 ms | ~330 ms (129 B) | ~33 s |
+| **DR5** | SF7 / 125 kHz  | −123 dBm | 222 B | ~209 B | 2-4 km | ~50 ms | ~180 ms (129 B) | ~18 s |
+| DR6 | SF7 / 250 kHz | −120 dBm | 222 B | — | 1-2 km | ~25 ms | ~100 ms | ~10 s |
+| DR7 | FSK 50 kbps   | −121 dBm | 222 B | — | < 1 km | ~10 ms | ~50 ms | ~5 s |
+
+> **Portée LoS marine** : valeurs réalistes pour gateway côtière 5-20 m de hauteur, antenne omni 5-8 dBi, antenne tag PCB 2 dBi, fade margin 6-8 dB. En LoS pur sans obstacle (gateway sur mât élevé, mer calme) on dépasse ces chiffres ; en LoS avec houle/pluie battante on retombe en bas du range.
+
+> **MAC overhead** = 13 B (MHDR 1 + DevAddr 4 + FCtrl 1 + FCnt 2 + FPort 1 + MIC 4). Le firmware encode son packet applicatif sur ~38 B utiles à DR0-DR2.
+
+### Capacité par type de packet selon DR
+
+| DR | Status (2 B) | GPS Single (13 B) | GPS Multi v2 entries | Sensor max (39 B) | CloudLocate max |
+|----|--------------|--------------------|----------------------|-------------------|-----------------|
+| DR0 | ✅ | ✅ | **5** (46 B) | ✅ | MEASC12 ou MEAS20 (22 B) — **MEAS50 NON** |
+| DR1 | ✅ | ✅ | **5** (46 B) | ✅ | MEAS20 max |
+| DR2 | ✅ | ✅ | **5** (46 B) | ✅ | MEAS20 max |
+| DR3 | ✅ | ✅ | **13** (112 B) | ✅ | **MEAS50 ✅** |
+| DR4 | ✅ | ✅ | 15 *(cap 4-bit count, 129 B)* | ✅ | MEAS50 |
+| DR5 | ✅ | ✅ | 15 *(cap 4-bit count, 129 B)* | ✅ | MEAS50 |
+
+> Entry counts dropped by 2 on DR0-3 vs v1 because each delta entry is now 66 bits (was 50). DR4-5 are unaffected — they still hit the 4-bit count cap.
+
+### Lecture pratique pour une tortue qui surface ~30 s
+
+| Profil cible | DR | Payload | Pendant 30 s de surface |
+|---|---|---|---|
+| **Max portée** + GNSS Multi seul (sans MEAS50) | DR0 | 5 fixes (46 B), ToA 2.3 s | 1 packet émis (puis cooldown 4 min) |
+| **Max portée + MEAS50** *(plancher firmware)* | **DR3** | 13 fixes (112 B) ou MEAS50 (52 B) | 1 packet émis (puis cooldown 64 s) |
+| **Compromis général** | DR3 | 4-8 fixes (38-72 B) | 1 packet émis, cooldown 30-50 s |
+| **Réseau dense côtier** | DR5 | 15 fixes (129 B) | **2 packets** émis (= 30 fixes), cooldown 18 s entre |
 
 ### Auto DR bump at boot
 
@@ -1228,14 +1282,18 @@ Every packet the service emits is transmittable at the active DR. There is no fa
 
 # 3 - Depth Pile: Multi-Fix Aggregation
 
-The **depth pile** is a FIFO queue (max 24 entries) that accumulates GPS fixes between transmissions. The `ARGOS_DEPTH_PILE` parameter controls how many fixes are packed per message. The per-segment cap depends on the active radio:
+The **depth pile** is a FIFO queue that accumulates GPS fixes between transmissions. Its effective capacity is bounded by `ARGOS_DEPTH_PILE` (the same parameter that controls how many fixes are packed per message): every time the depth pile manager stores a new entry it first calls `set_max_size(ARGOS_DEPTH_PILE)`, which evicts the oldest entries via FIFO `pop_front()` — **even when their `burst_counter` is still non-zero** (pending retries).
+
+This trades retry guarantees for memory hygiene: short surfacings that cannot finish a full retry burst no longer keep stale fixes in RAM. Fresh data wins. To keep zero-loss retries, choose `ARGOS_DEPTH_PILE ≥ NTRY_PER_MESSAGE × (fix arrival rate / TX rate)`.
+
+The per-segment cap depends on the active radio:
 
 | Radio | Per-segment cap | Constraint |
 |---|---|---|
 | **Argos LDA2** (long packet) | **3 fixes** | 24-byte LDA2 frame minus CRC8 byte 23 |
-| **LoRa DR0-DR2** (51 B) | **7 fixes** | computed by `LoRaPacketBuilder::max_gps_entries(51)` |
-| **LoRa DR3** (115 B) | **15 fixes** | hard-capped by 4-bit count field |
-| **LoRa DR4-DR5** (222 B) | **15 fixes** | same 4-bit cap |
+| **LoRa DR0-DR2** (51 B) | **5 fixes** | computed by `LoRaPacketBuilder::max_gps_entries(51)` (v2: 66-bit deltas) |
+| **LoRa DR3** (115 B) | **13 fixes** | computed by `LoRaPacketBuilder::max_gps_entries(115)` |
+| **LoRa DR4-DR5** (222 B) | **15 fixes** | hard-capped by 4-bit count field |
 
 Argos calls `retrieve_gps(depth)` (default cap = 3). LoRa calls `retrieve_gps(depth, max_entries)` with the DR-derived cap.
 

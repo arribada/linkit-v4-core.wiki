@@ -669,8 +669,8 @@ callback restores the LED to its normal FSM-driven state.
 | `SWS_ANALOG_CALIB_INTERVAL` | **3600 s** | Air baseline timed recalibration interval (1h). |
 | `UW_MAX_DIVE_TIME` | **7200 s** | Escalating dive timeout (2h). First 2 timeouts recalibrate water baseline. 3rd forces surface + 30s lockout. **⚠ 0 = disabled — removes safety net.** |
 | `UW_MIN_SURFACE_TIME` | **2 s** | Lockout after surface override. Prevents oscillation. |
-| `SAMPLING_UNDER_FREQ` | **10 s** | Sampling period when underwater. |
-| `SAMPLING_SURF_FREQ` | **10 s** | Sampling period when at surface. |
+| `SAMPLING_UNDER_FREQ` | **1.0 s** | Sampling period when underwater (FLOAT, fractions ≥ 0.1 s). |
+| `SAMPLING_SURF_FREQ` | **10.0 s** | Sampling period when at surface (FLOAT, fractions ≥ 0.1 s). |
 
 ## Internal Constants (sws_analog_service.cpp)
 
@@ -789,7 +789,7 @@ vs `raw_adc` when submerged.
 
 ## Slow surface detection (>5s)
 
-- Increase sampling frequency: lower `SAMPLING_UNDER_FREQ` to 1-2s
+- Increase sampling frequency: lower `SAMPLING_UNDER_FREQ` to 1-2s — or down to `0.1` (100 ms) for sub-second sampling
 - L1 (instant) should trigger for any drop > 4% from previous raw
 - If L1 doesn't trigger, readings are drifting slowly -> L2/L3 should catch it in 2-5s
 - Check if proximity guard is blocking (readings very close to water baseline)

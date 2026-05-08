@@ -526,8 +526,8 @@ All Argos modes interact with the UW detector:
 |-----------|---------|------|---------|-------------|
 | UNDERWATER_EN | UNP01 | BOOL | 0 | Enable underwater detection (SWS analog) |
 | DRY_TIME_BEFORE_TX | UNP02 | UINT | 0 | Seconds at surface before TX allowed |
-| SAMPLING_UNDER_FREQ | UNP03 | UINT | 10 | Sampling interval underwater (seconds) |
-| SAMPLING_SURF_FREQ | UNP04 | UINT | 10 | Sampling interval at surface (seconds) |
+| SAMPLING_UNDER_FREQ | UNP03 | FLOAT | 1.0 | Sampling interval underwater (seconds, supports fractions ≥ 0.1) |
+| SAMPLING_SURF_FREQ | UNP04 | FLOAT | 10.0 | Sampling interval at surface (seconds, supports fractions ≥ 0.1) |
 | UNDERWATER_DETECT_THRESH | UNP11 | FLOAT | 1.1 | Threshold for pressure sensor logging mode |
 
 ## SWS Analog Calibration
@@ -563,7 +563,7 @@ All Argos modes interact with the UW detector:
 ## Surface detection too slow
 - L1 should detect in 1 sample for any drop > 4% from previous raw
 - If readings drop slowly (biofouling), L2/L3 catch it in 2-5 samples
-- Lower `SAMPLING_UNDER_FREQ` to 1s for faster sampling
+- Lower `SAMPLING_UNDER_FREQ` to 1s — or down to `0.1` (100 ms) for sub-second sampling
 - Check proximity guard: readings must drop below 95% of peak to allow L-overrides
 
 ## Threshold exceeds actual water readings

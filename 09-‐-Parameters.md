@@ -4,6 +4,20 @@ Parameters are read/written via the DTE protocol using 5-character keys (see [DT
 
 ---
 
+## ⚠️ Legacy / Renamed parameters
+
+Older firmware versions and some GUI/template files still reference parameters
+that have been renamed or removed. The current firmware **rejects** these
+legacy keys; provisioning tools should map them to the active equivalents.
+
+| Legacy key (DTE rejected) | Active replacement | Notes |
+|---------------------------|--------------------|-------|
+| `GNSS_NBLASTFIX_TOSEND` | `ARGOS_DEPTH_PILE` (ARP16) | Same semantics: number of latest GPS fixes packed per TX. Used by both Argos and LoRa stacks. |
+| `LB_GNSS_NBLASTFIX_TOSEND` | `LB_ARGOS_DEPTH_PILE` (LBP08) | Low-battery variant. |
+| `LAST_FULL_CHARGE_DATE` (POT05) | *(removed)* | No reliable hardware "charge complete" signal on this platform. Slot reserved for future use. |
+
+---
+
 # Identity & Device Info
 
 These parameters identify the device and its Argos credentials.
@@ -51,7 +65,7 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Values | Default | Description |
 |-----|------|--------|---------|-------------|
-| ARP16 | ARGOS_DEPTH_PILE | 1,2,3,4,8,12,16,20,24 | 16 (UW: 1) | **Depth pile (number of GPS fixes per message).** Controls how many GPS positions are packed into a single Argos packet. Higher = more data per message but larger packets. **1**: Send only the latest fix (used with frequent TX). **16-24**: Accumulate many fixes before sending (used with pass prediction to send a full history when a satellite passes). UW model defaults to 1 because surface time is limited. |
+| ARP16 | ARGOS_DEPTH_PILE | 1,2,3,4,8,12,16,20,24 | 16 (UW: 1) | **Depth pile — number of GPS fixes per message AND in-RAM cap.** Controls how many GPS positions are packed into a single Argos/LoRa packet. **Since v4.x it also bounds the effective in-RAM capacity of the pile** (previously hardcoded to 24): when the pile is full and a new fix arrives, the oldest entry is evicted via FIFO `pop_front()` *even if its retry burst is not finished*. This favors fresh data over stale retries — a deliberate trade-off for short turtle surfacings. **1**: Send only the latest fix (used with frequent TX). **16-24**: Accumulate many fixes before sending (pass-prediction history). UW model defaults to 1 because surface time is limited. |
 | ARP11 | DLOC_ARG_NOM | AQPERIOD | 600 (SB: 3600) | **GNSS acquisition period.** GUI sends the **index** (0-15), firmware stores seconds. See BaseDeltaTimeLoc table below. |
 
 ### BaseDeltaTimeLoc — AQPERIOD index ↔ seconds (ARP11, ARP12, ZOP14)
@@ -242,8 +256,8 @@ These parameters control how the device detects whether the animal is submerged.
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| UNP03 | SAMPLING_UNDER_FREQ | 10s | **Sampling interval underwater.** How often the SWS electrode is read while submerged. Lower = faster surface detection but more power. 1s gives fastest response. |
-| UNP04 | SAMPLING_SURF_FREQ | 10s | **Sampling interval at surface.** How often the SWS electrode is read while at the surface. Can be slower than underwater sampling since detecting a dive is less time-critical. |
+| UNP03 | SAMPLING_UNDER_FREQ | 1s | **Sampling interval underwater (seconds, FLOAT).** How often the SWS electrode is read while submerged. Lower = faster surface detection but more power. Sub-second values supported (e.g. `0.1` = 100 ms). Range: 0.1–86400 s. |
+| UNP04 | SAMPLING_SURF_FREQ | 10s | **Sampling interval at surface (seconds, FLOAT).** How often the SWS electrode is read while at the surface. Sub-second values supported (e.g. `0.5` = 500 ms). Range: 0.1–86400 s. |
 | UNP08 | UW_PIN_SAMPLE_DELAY | 1ms | **Initial RC charge time before ADC read.** Seed value for adaptive sample delay (100-5000µs). Auto-adjusts based on electrode contrast. |
 
 ## Safety
@@ -603,5 +617,7 @@ These values are read via `$STATR`:
 |-----|------|-------------|
 | POT03 | BATT_SOC | Battery state of charge (%). Fuel gauge on RSPB (STC3117), estimated from voltage on LinkIt V4. |
 | POT06 | BATT_VOLTAGE | Battery voltage in volts (e.g., 3.85). |
-| POT05 | LAST_FULL_CHARGE_DATE | Timestamp of last detected full charge (wireless charging on LinkIt V4). |
 | SYT01 | RTC_CURRENT_TIME | Current RTC value as Unix timestamp. On RSPB, this is approximate between GNSS fixes. |
+
+> POT05 (`LAST_FULL_CHARGE_DATE`) was removed in v4.x — see the Legacy /
+> Renamed parameters table at the top of this page.
