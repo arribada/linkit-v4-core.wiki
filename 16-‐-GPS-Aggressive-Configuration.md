@@ -106,6 +106,59 @@ Avec AssistNow Offline :
 
 ---
 
+## V_BCKP coin-cell charge mode — préserver l'éphéméride pendant les plongées longues
+
+Le M10Q a deux mémoires de rétention :
+- **BBR (Battery-Backed RAM)** : RTC + éphémérides + almanach, alimentée par le rail `V_BCKP` (supercap ou coin-cell rechargeable)
+- **Flash interne** : AssistNow Offline blob, persiste indéfiniment
+
+Si le rail `V_BCKP` se vide (longue plongée + auto-décharge du supercap), la BBR perd son contenu → **prochain cold-start = 30-60 s** au lieu de **1-15 s warm-start** avec BBR préservée.
+
+Sur un tracker tortue, les plongées peuvent durer 10-60 minutes ; sur des déploiements multi-mois la supercap V_BCKP perd ~3-5 %/jour. Pour topper sans déclencher une vraie acquisition GPS (~25 mA, énergie gaspillée), le firmware introduit un **mode "backup-charge"** :
+
+- Rail `V_PWR_GPS` ON pour alimenter le circuit de charge
+- M10Q parké en `UBX-RXM-PMREQ` deep sleep (~15 µA) — il ne fait rien, juste le supercap se recharge
+- Auto-exit après `GNSS_BCKP_CHARGE_DUR` secondes
+
+### Paramètres dédiés (page Parameters [GNP47-49](09-‐-Parameters#gnss-gps))
+
+| DTE key | Param | Type | Défaut | Rôle |
+|---|---|---|---|---|
+| GNP47 | `GNSS_BCKP_CHARGE_INT` | UINT (0-86400 s) | **0 = disabled** | Intervalle entre 2 sessions de charge. 0 désactive le scheduler. |
+| GNP48 | `GNSS_BCKP_CHARGE_DUR` | UINT (60-3600 s) | 300 (5 min) | Durée d'une session — dépend de la constante RC du circuit de charge V_BCKP |
+| GNP49 | `GNSS_BCKP_CHARGE_UW_ONLY` | BOOL | false | Si `true`, charge **seulement** sous l'eau (gated par UWDetector) ; abort immédiat à la surface pour libérer le GPS |
+
+### Recommandation tortue marine
+
+```bash
+PARMW GNP47=3600        # 1 h
+PARMW GNP48=300         # 5 min (défaut)
+PARMW GNP49=1           # UW_ONLY=true (essentiel sous l'eau)
+```
+
+Coût énergétique : ~50 µA × 300 s = ~4 mAs/session × 24 sessions/jour = **~0.1 mAh/jour**. Négligeable vs batterie multi-Ah.
+
+⚠️ **Si `UNDERWATER_EN=0`** (pas de SWS / pression sensor actif) et tu mets `UW_ONLY=1` → `m_underwater` reste toujours false → **zéro charge ne partira**. Symptôme dans les logs : `"backup-charge tick skipped — UW_ONLY and surfaced"`. Mets `UW_ONLY=0` en bench, ou active la détection UW pour le field.
+
+### Mutual exclusion avec acquisition
+
+Backup-charge mode et acquisition GPS sont **mutuellement exclusifs** côté driver M10Q (`enter_backup_charge_mode()` refuse si `m_num_power_on != 0 || !STATE_EQUAL(idle)`). Conséquences :
+- Si une charge est en cours et le service GPS demande un fix (surface event) → `exit_backup_charge_mode()` est appelé immédiatement, le GPS prend le relais sans délai
+- Si une session backup-charge tente de démarrer pendant qu'un fix est en cours → la session est skippée et reschedulée au prochain tick périodique
+
+### Commande DTE manuelle — `GNSSBCKP`
+
+Pour déclencher une charge one-shot (debug / test) sans modifier le scheduler périodique :
+
+```
+$GNSSBCKP#003;600\r    → charge pendant 10 minutes
+$GNSSBCKP#001;0\r      → stop immédiat
+```
+
+Cf. [page DTE-commands `GNSSBCKP`](06-‐-DTE-commands#gnssbckp----gnss-backup-cell-charge-mode) pour la spec complète.
+
+---
+
 ## Séquence optimale de fix GPS (avec AXL pre-trigger)
 
 ```

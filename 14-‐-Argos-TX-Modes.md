@@ -307,6 +307,37 @@ The first available option is used. CloudLocate takes priority over Degraded PVT
 
 These counters are **completely independent**. The Doppler burst limit does not affect GNSS TX, and vice versa.
 
+### Historical positions in Phase 2
+
+The depth pile **persists across dives** — it is not cleared on submersion.
+Fixes obtained in previous surfacings remain in RAM and are transmitted in
+later Phase 2 bursts, until the pile drains naturally or older entries are
+evicted by the FIFO cap.
+
+**Key implications:**
+
+- Phase 2 (and therefore the transmission of any historical fix) is triggered
+  **only by a fresh real fix in the current surfacing**. If a surfacing
+  produces no fix, Phase 2 is never entered and historical fixes stay frozen
+  in RAM, waiting for the next successful fix.
+- When `ARGOS_DEPTH_PILE` (ARP16) is reached and a new fix arrives, the
+  **oldest** entry is evicted via FIFO `pop_front()` — even if its retry
+  burst was not yet complete. This is an intentional trade-off favoring
+  fresh positions over stale retries on short surfacings.
+- To carry more history, increase `ARGOS_DEPTH_PILE` (up to 24, paid in RAM).
+  Lower values (e.g. 1 for UW model) send only the latest fix per Phase 2.
+
+Example timeline with `ARGOS_DEPTH_PILE=4`:
+
+```
+Surfacing 1 → fix A         → pile = [A]      → Phase 2 sends A
+Surfacing 2 → fix B         → pile = [A, B]   → Phase 2 sends [A, B]
+Surfacing 3 → no fix        → Phase 1 only    → pile unchanged
+Surfacing 4 → fix C         → pile = [A, B, C]→ Phase 2 sends [A, B, C]
+Surfacing 5 → fix D         → pile = [A,B,C,D]→ Phase 2 sends [A,B,C,D]
+Surfacing 6 → fix E         → pile = [B,C,D,E]→ A evicted, Phase 2 sends [B,C,D,E]
+```
+
 ### Modulation switching
 
 With adaptive modulation (`ARP54=1`), the firmware automatically switches RCONF between modulations:

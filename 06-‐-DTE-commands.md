@@ -85,6 +85,7 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [SWSTST](#swstst----sws-test-mode) | Start/stop SWS test mode |
 | [GNSSI](#gnssi----gnss-device-info) | Read GNSS module info |
 | [GNSSA](#gnssa----gnss-almanac-status) | Read GNSS almanac status |
+| [GNSSBCKP](#gnssbckp----gnss-backup-cell-charge-mode) | Trigger / stop the V_BCKP coin-cell charge mode |
 | **LoRa/Bridge Commands** | |
 | [LORATX](#loratx----lora-test-transmission) | Manual LoRa test TX |
 | [GNSSBR](#gnssbr----gnss-bridge-mode) | GNSS bridge mode (USB ↔ u-blox M10Q UART) |
@@ -740,6 +741,50 @@ The tracker exposes 3 UART bridges that turn the USB CDC port into a transparent
 | LORABR | Line `+++\r\n` | Line-based AT framing |
 
 Confirmation from tracker: `\r\n[BRIDGE OFF]\r\n`.
+
+## GNSSBCKP -- GNSS Backup-Cell Charge Mode
+
+Energises the GNSS power rail and parks the u-blox M10Q in `UBX-RXM-PMREQ` backup sleep (~15 µA) so the on-board V_BCKP coin-cell / supercap charging circuit can top up the cell **without running a normal GNSS acquisition** (~25 mA). When the session ends the rail is powered off; on the next normal `power_on` the M10 hits the BBR fast-path → faster TTFF.
+
+Two ways to drive the mode:
+
+- **Manual**: this command (one-shot, overrides any scheduled session in flight).
+- **Periodic**: the GPS service reads [`GNSS_BCKP_CHARGE_INT` / `_DUR` / `_UW_ONLY`](https://github.com/arribada/linkit-v4-core/wiki/09-%E2%80%90-Parameters#gnss-gps) and arms its own scheduler — no DTE command required.
+
+### Request
+
+```
+$GNSSBCKP#003;<duration_s>\r
+```
+
+| Arg | Type | Range | Description |
+|-----|------|-------|-------------|
+| `duration_s` | UINT | 0–86400 | Session length in seconds. **`0` = stop the currently active charge session immediately.** |
+
+### Response
+
+```
+$O;GNSSBCKP#000;\r
+```
+
+Errors:
+- `INCORRECT_DATA` (2) — GPS device unavailable (M10 not detected at boot)
+- `MISSING_ARGUMENT` (3) — `duration_s` not supplied
+- `VALUE_OUT_OF_RANGE` (4) — outside `0..86400`
+
+### Behaviour & interactions
+
+- **Refused while a GNSS acquisition is in progress** — wait for the fix (or `PWRON 4` to stop GNSS) before issuing.
+- **Calling `GNSSBCKP <new_dur>` while already charging** — extends/replaces the auto-exit timer; does not re-cold-boot the M10.
+- **A scheduled GNSS acquisition (`service_initiate`) takes priority** — if the GPS service decides to fire a fix during the session, the backup mode is aborted synchronously and the normal acquisition starts.
+- **Saltwater-switch surface event** with `GNSS_BCKP_CHARGE_UW_ONLY=true` also aborts the session immediately so the `GNSS_TRIGGER_ON_SURFACED` flow runs unimpeded.
+
+### Example
+
+```
+$GNSSBCKP#003;600\r      → charge for 10 minutes
+$GNSSBCKP#001;0\r        → stop now
+```
 
 ## GNSSBR -- GNSS Bridge Mode
 

@@ -132,6 +132,21 @@ T=13-83s Join procedure (8 attempts × 10s worst case)
 T=83.1s AT+SEND status → ❌ trop tard, tortue a replongé
 ```
 
+### Timing cold-boot ABP (post-DFU / batterie remise)
+
+Le chemin **cold-boot** (module RAK3172 totalement éteint, pas de standby Stop2 préservé) est traversé une seule fois après un DFU ou un changement de batterie. Optimisé en mai 2026 pour le minimum de temps avant le 1er TX possible :
+
+| Phase | Avant optim | Après optim | Détail |
+|---|---|---|---|
+| `power_on` boot wait | 2000 ms (hardcoded) | **1000 ms** initial + retry agressif | `state_power_on()`: première ping AT_TEST à T+1000 ms (était T+2000 ms), 8 retries à 300 ms (était 4 à 500 ms), timeout par ping 400 ms (était 2000 ms) |
+| `configure` 13 étapes AT | ~150 ms × 13 = 1950 ms | **~120 ms × 13 = 1560 ms** | Inter-step delay 50 ms → **20 ms** dans `state_configure()` (`send_AT` blocking ~50-100 ms reste, le scheduler a largement de quoi tick BLE/sensors) |
+| ABP transition vers `idle` | 3 ticks 100 ms (case 14→100→101→idle) | **1 tick (case 14 → idle direct)** | Short-circuit dans `state_configure()` case 14 : si `m_config.njm == 0` (ABP) on saute la common path et on `LORA_STATE_CHANGE(configure, idle)` directement |
+| **Total cold-boot → idle prêt à TX** | **~4350 ms** | **~2760 ms (-1.6 s, -37 %)** | |
+
+Le **wake depuis standby Stop2** (cycle nominal entre 2 surfaces) reste à ~10 ms — déjà optimal, non touché.
+
+**Sécurité conservée** : si le RAK3172 est lent à booter (froid, alim faible), les 8 retries à 400 ms d'attente active absorbent un boot jusqu'à ~3 s ; au-delà on tombe en `state_error` après ~5.9 s (vs ~11 s avant — fail-fast amélioré quand le module est vraiment HS).
+
 ---
 
 ## LoRa Credential Parameters
@@ -152,7 +167,19 @@ T=83.1s AT+SEND status → ❌ trop tard, tortue a replongé
 
 Use `$SATVF#000;\r` to verify that module credentials match config store values. See [SATVF](06-‐-DTE-commands#satvf----communications-credentials-verify).
 
-### ABP Credential Provisioning
+### Hot reload runtime (depuis mai 2026)
+
+Avant : tout changement de credential / band / DR via `PARMW` nécessitait un `RSTBW` (reboot MCU) pour que le RAK3172 voie les nouvelles valeurs. Maintenant le firmware propage automatiquement via `LoRaDevice::reload_config_if_changed()`, déclenché par l'action DTE `CONFIG_UPDATED` à la fin de chaque `PARMW`.
+
+Comportement :
+- Si le device est **idle / standby / power_off** au moment du PARMW → le module est immédiatement éteint (`power_off_immediate`), et le prochain `send()` repassera par le full configure avec les nouvelles valeurs (cold-boot ~2.8 s) — credentials/band/DR/etc tous repoussés au module.
+- Si le device est **transmit / joining / configure / power_on** (busy) → un flag `m_config_reload_pending` est levé ; l'apply se fait au retour en idle, le packet en cours est droppé proprement avec `KineisEventDeviceError` (le service le re-queue depuis depth pile).
+- Si le **bridge mode** (`LORABR=1`) est actif → l'apply est **différé** jusqu'à `stop_bridge()`, pour ne pas tuer l'UART en plein passthrough utilisateur.
+- En OTAA, l'invalidation de session est automatique : `m_joined=false` + `m_is_configured=false` à la fin de `write_credentials_from_config()` → re-Join propre au prochain cycle.
+
+**Plus besoin de `RSTBW`** pour appliquer les credentials. `RSTBW` reste utile si tu veux un reset complet pour diagnostic.
+
+### ABP Credential Provisioning (post-hot-reload)
 
 ```bash
 # 1. Set join mode to ABP
@@ -163,15 +190,17 @@ PARMW LRP04=<8_hex_chars>     # DEVADDR
 PARMW LRP05=<32_hex_chars>    # APPSKEY
 PARMW LRP06=<32_hex_chars>    # NWKSKEY
 
-# 3. Reboot to apply
-RSTBW
+# 3. (Optionnel) Forcer une écriture immédiate dans le module pour vérif
+SATVF 1
+# Force un write_credentials_from_config sur le RAK + relecture.
+# Pas obligatoire — le prochain cycle l'appliquerait de toute façon.
 
-# 4. Verify credentials
+# 4. Vérification
 SATVF
-# Response: match=1 if DEVADDR matches module
+# Response: match=1 si DEVADDR correspond au module
 ```
 
-### OTAA Credential Provisioning
+### OTAA Credential Provisioning (post-hot-reload)
 
 ```bash
 # 1. Set join mode to OTAA
@@ -181,15 +210,95 @@ PARMW LRP07=1
 PARMW LRP02=<16_hex_chars>    # APPEUI
 PARMW LRP03=<32_hex_chars>    # APPKEY
 
-# 3. Reboot to apply
-RSTBW
+# 3. (Optionnel) Forcer le push + Re-Join immédiat
+SATVF 1
+# write_credentials_from_config invalide la session OTAA actuelle
+# (m_joined=false), le module rejoint au prochain TX
 
-# 4. Verify credentials
+# 4. Vérification
 SATVF
-# Response: match=1 if DEVEUI + APPEUI + APPKEY match module
+# Response: match=1 si DEVEUI + APPEUI + APPKEY matchent
 ```
 
+**Cas NJM change (OTAA ↔ ABP) via `SATVF 1`** : `write_credentials_from_config()` lit le NJM courant du module avant l'écrasement, et si la valeur change il **attend 3 s pour le reboot RUI3 + drain du banner** avant d'envoyer les credentials suivants. Sans ce wait les AT+DEVADDR/APPSKEY/etc. partaient dans le vide pendant que le RAK rebootait silencieusement.
+
 > **GUI recommendation:** Show LRP02/LRP03 fields only when LRP07=1 (OTAA). Show LRP04/LRP05/LRP06 fields only when LRP07=0 (ABP). Validate hex format and length client-side before PARMW.
+
+---
+
+## Template upload — chunking obligatoire (MALLOC)
+
+### Le problème
+
+Le décodeur DTE (`DTEDecoder::decode` dans `dte_protocol.hpp`) utilise `safe_sscanf` qui appelle `sscanf` de la newlib *full* (pas nano — exceptions C++ nécessaires). Cette implémentation **alloue dynamiquement** pour parser des doubles (`%lf`) et fragmente progressivement le heap FreeRTOS (64 KB) à chaque param.
+
+Combiné avec :
+- Les ~3 `std::string::substr` par paramètre dans la boucle KEY_VALUE_LIST,
+- Le `payload.substr(payload_pos, npos)` à chaque arg_index (full copy du payload restant),
+- Les vecteurs `arg_list` / `key_values` qui croissent par doublement,
+
+un PARMW unique contenant **~220 params** (template complet) sature le heap → `pvPortMalloc` retourne NULL → `vApplicationMallocFailedHook()` → **soft reset MALLOC**.
+
+Trace observée :
+```
+[INFO ] PMU reset type: MALLOC
+[INFO ] PMU PC[1] = pvPortMalloc (heap_4.c:264)
+[INFO ] PMU PC[2] = sscanf
+[INFO ] PMU PC[3] = DTEDecoder::decode (dte_protocol.hpp:1642)
+[INFO ] PMU PC[6] = DTEHandler::handle_dte_message
+```
+
+### Le fix (côté GUI)
+
+**Découpe le template en chunks de 20 params PARMW max** et envoie-les séquentiellement, en attendant la réponse `$O;PARMW#000;\r` entre chaque chunk.
+
+Pourquoi 20 :
+| Chunk size | Marge heap | Vitesse upload |
+|---|---|---|
+| 10 | très large | lent (12 round-trips pour 120 params) |
+| **20** ⭐ | confortable | bon (6 round-trips pour 120 params) |
+| 30 | serrée | rapide mais risqué |
+| 50+ | dangereuse | ne pas faire |
+
+Le firmware persiste chaque PARMW (config_store flush à la fin de chaque commande) — pas besoin d'appel `RSTBW` ou `SAVEW` après les chunks.
+
+### Pseudo-algorithme GUI
+
+```
+template_params = parse_template_file()    # list of (key, value) pairs
+chunks = split_into_chunks(template_params, size=20)
+
+for i, chunk in enumerate(chunks):
+    payload = ",".join(f"{k}={v}" for k, v in chunk)
+    header = f"$PARMW#{len(payload):03X};"
+    response = dte_send(header + payload + "\r", timeout_s=5)
+
+    if response.startswith("$O;PARMW"):
+        progress(i+1, len(chunks))
+    elif response.startswith("$N;PARMW"):
+        rejected_keys.extend(parse_rejected(response))
+    else:
+        retry(chunk, max=3) or abort()
+```
+
+### Mitigation firmware (TODO long terme)
+
+Solutions firmware possibles, pas encore implémentées (pour ne pas casser l'existant qui marche) :
+- **Remplacer `safe_sscanf` par `strtoul`/`strtod`** : newlib's `strto*` ne touche pas au heap. ~30 lignes dans `dte_protocol.hpp:1188-1232`.
+- **Remplacer `substr()` par `std::string_view`** dans la boucle KEY_VALUE_LIST : ~0 allocations vs ~300/template.
+- **Augmenter `configTOTAL_HEAP_SIZE`** de 65536 à 98304 (96 KB) — nRF52840 a 256 KB RAM. Risque faible.
+- **Réutiliser les `_RESERVED_*` slots** au lieu d'ajouter des nouveaux params en queue (réduit la taille du template aussi, accessoirement).
+
+À ne PAS faire : activer `--specs=nano.specs` (le code utilise des exceptions C++, nano-newlib est compilé sans support exceptions).
+
+### En attendant — workaround côté field
+
+Si le firmware tourne sur un device déployé et que tu ne peux pas mettre à jour la GUI immédiatement, **fractionne manuellement** ton template :
+1. Premier PARMW : 20 params (ex. les `LRP*`)
+2. Deuxième : 20 suivants (ex. les `GNP*`)
+3. etc.
+
+À 60-80 PARMW pour ~150-200 params, l'upload prend ~30-60 s au lieu de < 5 s d'un seul coup. Acceptable pour un device de field, surtout que ça ne crashe plus.
 
 ---
 
@@ -574,6 +683,66 @@ Le firmware supporte l'envoi de **plusieurs positions GPS** dans un seul paquet 
 - Overhead header : 22 bits (type 3 + flags 4 + voltage 7 + count 4 + delta_time 4)
 
 Configurer `DEPTH_PILE >= 4` pour accumuler des positions entre les surfaces.
+
+---
+
+## Historique des positions GPS (depth pile cross-surfacing)
+
+Le depth pile **persiste entre les plongées** (n'est pas vidé sur dive). Les
+fixes obtenus aux surfacings précédents restent en RAM et sont envoyés lors
+des surfacings ultérieurs, jusqu'à ce que la pile se vide ou que des entrées
+plus anciennes soient évincées.
+
+### Quand l'historique est-il transmis ?
+
+L'envoi de positions historiques se déclenche **uniquement en Phase 2** du
+SURFACING_BURST, c'est-à-dire **après le premier vrai fix GPS du surfacing
+courant**. Avant ce fix (Phase 1 = status burst + CloudLocate live), aucune
+position historique ne sort — seuls des paquets status ou des paquets
+CloudLocate "live" (raw measurement courant) sont transmis.
+
+### Flot complet
+
+```
+Surface 1 → fix A → stocké [A]            → phase 2 → TX A
+Dive (depth pile conservée)
+Surface 2 → fix B → stocké [A, B]         → phase 2 → TX inclut [A, B]
+Dive
+Surface 3 → pas de fix                    → phase 1 seulement
+                                            → CloudLocate "live" envoyé
+                                            → A et B restent en RAM, jamais émis
+Dive
+Surface 4 → fix C → stocké [A, B, C]      → phase 2 → TX inclut [A, B, C]
+```
+
+### Eviction FIFO sur pile pleine
+
+Quand `ARGOS_DEPTH_PILE` est atteint (ex: cap=4) et qu'un nouveau fix arrive :
+- L'entrée la **plus ancienne** est éjectée via `pop_front()` ([depth_pile.hpp:55](core/services/depth_pile.hpp#L55))
+- Cette éviction est **inconditionnelle** — même si l'entrée évincée n'a pas
+  fini ses retries (`burst_counter > 0`)
+- C'est un choix délibéré : sur tortue à surfacings courts, garder du frais
+  est plus précieux que de finir des retries de vieilles positions.
+
+```
+[A, B, C, D] (pile pleine, cap=4)
+   ↓ fix E arrive
+[B, C, D, E]  (A évincé, ses retries éventuels perdus)
+```
+
+### Cas limite — pas de fix pendant N surfacings
+
+Si la tortue ne capture aucun vrai fix pendant plusieurs surfacings d'affilée :
+- Phase 1 envoie status / CloudLocate live → OK, données collectées
+- Phase 2 jamais déclenchée → **les fixes historiques restent figés en RAM**
+- Au prochain fix réel (surfacing N), Phase 2 s'enclenche et envoie l'historique
+  conservé (jusqu'à `ARGOS_DEPTH_PILE` entrées les plus récentes)
+- Les fixes plus anciens que ce cap sont définitivement perdus (FIFO)
+
+**Comportement intentionnel** : privilégier les positions récentes à coup sûr
+plutôt que de risquer de saturer la pile avec des données vieilles. Si tu as
+besoin de plus de profondeur historique, augmenter `ARGOS_DEPTH_PILE` (jusqu'à
+24) — au prix de plus de RAM.
 
 ---
 
