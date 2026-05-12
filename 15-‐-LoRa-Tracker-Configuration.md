@@ -1050,11 +1050,127 @@ Les blocs suivent dans l'ordre `gps → fastloc_quality? → als → ph → pres
 |---|---|---|
 | GPS_FULL | 86 | voir tableau ci-dessus |
 | FASTLOC_QUALITY | 60 | présent si `is_fastloc==1` dans flags. fixType(2) + hAcc_m(16) + vAcc_m(16) + pDOP×10(8) + hDOP×10(8) + onTime_s(10) |
-| ALS | 17 | port[0] (luminosité, lux raw uint17) |
-| PH | 14 | port[0] (pH × 100, range 0-14 → 0-1400 uint14) |
-| PRESSURE | 15 + 14 | pressure(15) + press_temp(14), unités selon sensor (LPS28DFW typiquement Pa et 0.01°C) |
-| SEA_TEMP | 14 | temperature, format dépend du capteur |
-| AXL | 67 | axl_temp(14) + x_axis(15) + y_axis(15) + z_axis(15) + activity(8) |
+| ALS | 17 | luminosité raw uint17 du LTR-303 (table conversion lux côté datasheet) |
+| PH | 14 | `encoded = pH × 1000` → decoder `pH = encoded / 1000` (ex: pH 7.200 = 7200) |
+| PRESSURE | 15 + 14 | pressure(15) + press_temp(14), voir formules détaillées ci-dessous |
+| SEA_TEMP | 14 | `encoded = (°C + 126) × 1000` → decoder `°C = encoded/1000 − 126` (EZO-RTD, steps 0.001°C) |
+| THERMISTOR | 14 | `encoded = (°C + 40) × 100` → decoder `°C = encoded/100 − 40` (RSPB only, steps 0.01°C, **même slot mask que sea_temp**) |
+| AXL | 67 | axl_temp(14) + x_axis(15) + y_axis(15) + z_axis(15) + activity(8) — formules détaillées ci-dessous |
+
+### Formules exactes (firmware → wire → decoder)
+
+⚠️ La conversion `double → uint` se fait dans [depth_pile.cpp:58-101](../core/services/depth_pile.cpp#L58-L101) AVANT le bit-packing. Voici la source de vérité :
+
+**Pressure** :
+```
+firmware : raw_15 = pressure_bar × 1000        (donc raw_15 est en hPa directement)
+decoder  : hPa    = raw_15                     (direct, pas de division)
+         : bar    = raw_15 / 1000
+         : Pa     = raw_15 × 100
+ex       : 1.013 bar (sea level) → raw_15 = 1013 (hPa)
+range    : 0 − 32.767 bar
+```
+
+**Pressure temperature** :
+```
+firmware : raw_14 = (°C + 40) × 100
+decoder  : °C     = raw_14 / 100 − 40
+ex       : 25.30 °C → raw_14 = 6530 ; −10 °C → raw_14 = 3000
+range    : −40 à +123.83 °C (couvre LPS28DFW −40 à +85 °C)
+```
+
+**Sea temp (EZO-RTD)** — ⚠️ **BUG FIRMWARE DÉTECTÉ — encoding déborde le champ 14 bits** :
+```
+firmware actuel : raw = (°C + 126.0) × 1000     [depth_pile.cpp:77]
+
+Pour T = -2°C (mer arctique) : raw = 124000 → champ 14b (max 16383) → débordement
+                                            → PACK_BITS tronque silencieusement
+Pour T = 0°C   :              raw = 126000 → débordement
+Pour T = 15°C  :              raw = 141000 → débordement
+Pour T = 35°C  :              raw = 161000 → débordement
+
+→ TOUTE température de mer normale est mal encodée.
+
+Le champ 14 bits ne permet d'encoder qu'environ -126°C à -109.6°C avec
+cette formule, ce qui n'a aucun sens physique pour de la mer.
+
+Fix probable côté firmware : `× 100` au lieu de `× 1000` (résolution 0.01°C
+au lieu de 0.001°C) → range -126°C à +37.83°C → couvre la plage marine OK.
+
+À reporter à l'équipe firmware. En attendant :
+  - Ne pas faire confiance à SEA_TEMP en field
+  - Si LPS28DFW présent : utiliser pressure_temp à la place (formule fiable)
+  - Pour RSPB : utiliser THERMISTOR (formule fiable, même slot)
+
+Si le fix `× 100` est confirmé en future release :
+  decoder : °C = raw / 100 − 126
+```
+
+**Thermistor (RSPB only)** :
+```
+firmware : raw_14 = (°C + 40) × 100
+decoder  : °C     = raw_14 / 100 − 40
+range    : −40 à +123.83 °C
+```
+
+**AXL die temp** :
+```
+firmware : raw_14 = (°C + 40) × 100
+decoder  : °C     = raw_14 / 100 − 40
+range    : −40 à +123.83 °C (BMA400 spec −40 à +85 °C)
+```
+
+**AXL X / Y / Z axes (15 bits chacun)** :
+```
+firmware : raw_15 = (g + g_range) × 1000
+decoder  : g      = raw_15 / 1000 − g_range
+```
+⚠️ **`g_range` dépend du paramètre `AXL_SENSOR_MEASUREMENT_RANGE`** :
+
+| reg value | g_range | raw range encode |
+|---|---|---|
+| 0 | ±2g | 0 à 4000 |
+| 1 | ±4g | 0 à 8000 |
+| 2 | ±8g | 0 à 16000 |
+| 3 | ±16g | 0 à 32000 (max 15 bits = 32767) |
+
+Le décodeur **doit lire `AXL_SENSOR_MEASUREMENT_RANGE` via PARMR** pour savoir comment décoder. Sans ça, impossible de produire des valeurs de g correctes.
+
+**AXL activity** :
+```
+firmware : raw_8 = port[4]                     (counter direct)
+decoder  : activity = raw_8                    (0-255 raw)
+```
+
+**pH** :
+```
+firmware : raw_14 = pH × 1000
+decoder  : pH = raw_14 / 1000
+ex       : pH 7.200 → raw_14 = 7200
+range    : 0 à 16.383 (couvre 0-14 pH)
+```
+
+**ALS (luminosité)** :
+```
+firmware : raw_17 = port[0]                    (raw du driver LTR-303, lux brut)
+decoder  : appliquer table de conversion datasheet LTR-303
+range    : 0 à 131071 (17 bits)
+```
+
+### Sentinelles "timeout / no data"
+
+Si un capteur activé n'a pas reporté à temps, le firmware met `0xFFFFFFFF` dans le cache ([depth_pile.cpp:113-141](../core/services/depth_pile.cpp#L113-L141)). Après packing dans le champ N bits, ça devient `(1 << N) − 1` (tous les bits à 1) :
+
+| Champ | Sentinel encoded |
+|---|---|
+| ALS | `0x1FFFF` (17 bits) |
+| pH | `0x3FFF` (14 bits) |
+| Pressure | `0x7FFF` (15 bits) |
+| Pressure temp / sea_temp / thermistor / AXL temp | `0x3FFF` (14 bits) |
+| AXL X/Y/Z | `0x7FFF` chacun (15 bits) |
+| AXL activity | `0xFF` (8 bits) |
+
+**Decoder** : `if (encoded == (1 << bits) - 1) → afficher "TIMEOUT / NO DATA"`
 
 ### Exemple complet de décodage
 
