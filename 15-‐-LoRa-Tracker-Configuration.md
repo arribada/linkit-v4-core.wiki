@@ -930,3 +930,152 @@ cmake -DLORA_DCS_ENABLE=OFF ...
 | **Total per cycle** | | | **~40-215 mAh** |
 
 Avec une batterie 700mAh et 4 surfacings/jour : **~180 jours** d'autonomie estimée (hors courant de fuite et température).
+
+---
+
+## Format d'encodage des packets LoRa
+
+Le firmware émet **5 types de packets** sur le FPort configuré (par défaut `LRP14=2`). Le type est identifié par les **3 premiers bits** du payload. Bit packing **MSB-first big-endian** (cf [bitpack.hpp](../core/util/bitpack.hpp)).
+
+### Vue d'ensemble
+
+| Type ID | Nom | Cas d'usage | Taille typique |
+|---|---|---|---|
+| `0b000` | GPS_SINGLE | Une seule position GPS valide | 104 bits = 13 B |
+| `0b001` | GPS_MULTI | Plusieurs positions accumulées dans le depth pile | 104 + (N-1)×66 bits |
+| `0b010` | SENSOR | GPS + capteurs (pH, pression, AXL, etc.) ou fastloc PVT | variable |
+| `0b011` | STATUS | Heartbeat batterie seule (phase 1 surfacing burst) | 14 bits = 2 B |
+| `0b100` | CLOUDLOCATE | Mesures GNSS brutes pour résolution cloud-side | 16 + blob×8 bits |
+
+### Header standard (14 bits — partagé par GPS/SENSOR/STATUS)
+
+```
+┌──────────┬───────────┬───────────────┐
+│ type     │ flags     │ battery       │
+│ 3 bits   │ 4 bits    │ 7 bits        │
+└──────────┴───────────┴───────────────┘
+```
+
+**Flags** (4 bits, MSB-first) :
+- bit 3 : `is_out_of_zone` (1 = device hors zone GPS définie)
+- bit 2 : `is_low_battery` (1 = batterie critique)
+- bit 1 : `valid` (1 = fix GPS valide ; 0 = sentinelles dans les champs lat/lon/etc.)
+- bit 0 : `is_fastloc` (1 = SENSOR packet contient un fastloc PVT, pas un vrai fix)
+
+**Battery** (7 bits) :
+- `voltage_mV = 2700 + encoded × 20`
+- Range : 2700-5240 mV en pas de 20 mV
+- ⚠️ Dead zone < 2700 mV : tout encode à 0. Décodeur doit afficher "≤ 2.7 V" quand `encoded==0 && is_low_battery==1`
+- `encoded == 127` → afficher "≥ 5.24 V"
+
+### Header CloudLocate (16 bits — NON-STANDARD)
+
+```
+┌──────────┬──────────┬───────────┬───────────────┐
+│ type     │ format   │ flags     │ battery       │
+│ 3 bits   │ 2 bits   │ 4 bits    │ 7 bits        │
+└──────────┴──────────┴───────────┴───────────────┘
+```
+
+CloudLocate insère un champ **format 2 bits** entre type et flags :
+- `0b00` = MEASC12 (12 B blob)
+- `0b01` = MEAS20 (20 B blob)
+- `0b10` = MEAS50 (50 B blob, LoRa-only)
+
+Décodeur doit brancher sur `type==0b100` pour lire ces 2 bits avant les flags.
+
+### GPS_FULL block (86 bits — utilisé dans SENSOR avec GPS, et entry[0] de GPS_SINGLE/MULTI)
+
+```
+┌──────┬───────┬──────┬──────────┬───────────┬───────┬─────────┬──────────┬───────┐
+│ day  │ hour  │ min  │ latitude │ longitude │ speed │ heading │ altitude │ numSV │
+│ 5b   │ 5b    │ 6b   │ 21b      │ 22b       │ 7b    │ 8b      │ 8b       │ 4b    │
+└──────┴───────┴──────┴──────────┴───────────┴───────┴─────────┴──────────┴───────┘
+```
+
+**Conversions** (formules de décodage) :
+
+| Champ | Bits | Décodage | Sentinelle invalid |
+|---|---|---|---|
+| latitude | 21 (bit 20=signe) | `(encoded & 0xFFFFF) / 10000.0 × (sign ? -1 : 1)` | `0x1FFFFF` |
+| longitude | 22 (bit 21=signe) | `(encoded & 0x1FFFFF) / 10000.0 × (sign ? -1 : 1)` | `0x3FFFFF` |
+| speed | 7 | `km/h = encoded × 2 × 3600 / 1000 = encoded × 7.2` ⚠️ **encoded==127 = soit max soit invalide → utiliser le flag `valid`** | `0x7F` (collision avec max) |
+| heading | 8 | `degrees = encoded × 1.42` (max valide 254, sentinel 255) | `0xFF` |
+| altitude | 8 | `meters = encoded × 40` (max valide 254 = 10160 m, sentinel 255) | `0xFF` |
+| numSV | 4 | direct (0-15) | `0` quand fix invalide |
+| day | 5 | jour du mois 1-31 (timestamp UTC) | n/a (toujours présent) |
+| hour | 5 | heure 0-23 | n/a |
+| min | 6 | minute 0-59 | n/a |
+
+**Note** : le timestamp n'a ni année ni mois → ambiguïté à long terme. Le décodeur doit reconstruire l'année/mois en utilisant la date de réception côté serveur comme référence.
+
+### GPS_MULTI delta entries (66 bits chacune)
+
+Pour `N > 1` entries dans GPS_MULTI :
+- `entry[0]` = newest, format GPS_FULL avec timestamp absolu
+- `entry[1..N-1]` = older entries en delta-encoding :
+
+```
+┌──────────┬───────────┬───────┬───────────────┐
+│ latitude │ longitude │ speed │ delta_t_min   │
+│ 21b      │ 22b       │ 7b    │ 16b           │
+└──────────┴───────────┴───────┴───────────────┘
+```
+
+`delta_t_min[i]` = nombre de minutes entre `entry[i-1]` et `entry[i]` (entry[i] est `delta_t_min[i]` minutes PLUS VIEUX que entry[i-1]).
+
+**Reconstruction décodeur** :
+```
+t[0] = newest_absolute_timestamp  (du GPS_FULL)
+for i = 1..N-1:
+    t[i] = t[i-1] - delta_t_min[i] × 60s
+```
+
+`delta_t_min == 0xFFFF` (sentinel) = ≥ 65535 min = ~45 jours (entry très vieille).
+
+### SENSOR packet — bitmask + sensor blocks
+
+Après le header, un **mask 6 bits** indique quels blocs sont présents :
+
+```
+┌──────┬──────┬──────┬──────┬──────┬──────┐
+│ gps  │ als  │ ph   │ pres │ tmp  │ axl  │
+│ bit5 │ bit4 │ bit3 │ bit2 │ bit1 │ bit0 │
+└──────┴──────┴──────┴──────┴──────┴──────┘
+```
+
+Les blocs suivent dans l'ordre `gps → fastloc_quality? → als → ph → pressure → sea_temp → axl`, **chacun présent uniquement si son bit dans le mask est à 1**.
+
+| Bloc | Bits | Encodage |
+|---|---|---|
+| GPS_FULL | 86 | voir tableau ci-dessus |
+| FASTLOC_QUALITY | 60 | présent si `is_fastloc==1` dans flags. fixType(2) + hAcc_m(16) + vAcc_m(16) + pDOP×10(8) + hDOP×10(8) + onTime_s(10) |
+| ALS | 17 | port[0] (luminosité, lux raw uint17) |
+| PH | 14 | port[0] (pH × 100, range 0-14 → 0-1400 uint14) |
+| PRESSURE | 15 + 14 | pressure(15) + press_temp(14), unités selon sensor (LPS28DFW typiquement Pa et 0.01°C) |
+| SEA_TEMP | 14 | temperature, format dépend du capteur |
+| AXL | 67 | axl_temp(14) + x_axis(15) + y_axis(15) + z_axis(15) + activity(8) |
+
+### Exemple complet de décodage
+
+Payload reçu : `6104` (hex) sur 2 bytes = 14 bits utiles (STATUS packet) :
+
+```
+Bytes:  0x61 0x04
+Bits:   01100001 00000100
+        ┌─┴─┐┌──┴─┐┌─────┴─────┐
+        type flags  voltage
+        011  0000   0000100... (premiers 7 bits)
+```
+
+- type = `011` = STATUS
+- flags = `0000` (pas d'info hors zone, pas low battery, pas valid, pas fastloc)
+- voltage = `0000100` = 4 → **2700 + 4×20 = 2780 mV**
+
+### Limites de payload par DR
+
+Cf [DR Trade-offs](#dr-trade-offs-for-turtle-deployments). Le firmware bump automatiquement `LORA_DR` au minimum requis pour le plus gros payload activable (cf `LoRaDevice::load_config_from_store`).
+
+### Spec décodeur côté serveur
+
+Un prompt clé-en-main pour implémenter un décodeur (Python / TS / autre) dans ton GUI est fourni séparément dans le dépôt. Tous les bits sont en MSB-first big-endian — utiliser une lib `bitstring` (Python) ou équivalent.
