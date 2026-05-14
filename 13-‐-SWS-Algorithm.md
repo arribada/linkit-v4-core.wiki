@@ -537,7 +537,7 @@ The sample delay adapts continuously based on the current water/air contrast rat
 
 **Bounds:** 100µs (floor) to 5000µs (ceiling). Default: 1000µs (1ms).
 
-The delay is initialized from the `UW_PIN_SAMPLE_DELAY` config parameter (converted from ms to µs) and adjusts after every air baseline recalibration event.
+The delay is initialized from the `UW_PIN_SAMPLE_DELAY_US` config parameter (UNP08, already in µs) and adjusts after every air baseline recalibration event. The seed value is clamped to the `SWS_DELAY_MIN_US` / `SWS_DELAY_MAX_US` range (UNP09/UNP10).
 
 **Implementation:** `PMU::delay_us()` is used instead of `PMU::delay_ms()` for
 microsecond-precision timing of the RC charge period.
@@ -661,7 +661,7 @@ callback restores the LED to its normal FSM-driven state.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `UW_PIN_SAMPLE_DELAY` | **1 ms** | Initial RC charge time (converted to µs internally). Auto-adapts during operation. |
+| `UW_PIN_SAMPLE_DELAY_US` | **1000 µs** | Initial RC charge time (µs, native unit). Auto-adapts during operation, clamped by UNP09/UNP10. |
 | `UW_MAX_SAMPLES` | **1** | Samples per detection cycle. 1 = immediate dive detection. |
 | `UW_MIN_DRY_SAMPLES` | **1** | Consecutive dry samples to confirm surface via threshold. |
 | `UW_SAMPLE_GAP` | **1000 ms** | Interval between sub-samples within a batch (when MAX_SAMPLES > 1). |
@@ -841,10 +841,135 @@ Device ID 8 = SWS. See [Manual Calibration](#manual-calibration-scalwscalr).
 
 ---
 
+## Future optimizations — battery saving
+
+Underwater the device wakes periodically to sample SWS (default `SAMPLING_UNDER_FREQ = 1 s`). Each sample = ~10-20 ms peak at ~20 mA from the SAADC + RC charge. Net average ~200-400 µA from SWS alone underwater — dominant power source during dives. Below are 3 optimization paths sorted by complexity / risk.
+
+### 1. Adaptive sampling rate (firmware-only, recommended first)
+
+**Idea**: a turtle that's been underwater for >2 min won't surface in the next second. Slow down the SWS sample rate progressively as dive duration grows.
+
+```
+0-2 min underwater   → sample every 1-5 s   (reactive, default)
+2-15 min underwater  → sample every 30 s    (typical dive depth)
+> 15 min underwater  → sample every 1-2 min (long dive, max saving)
+```
+
+- **Implementation**: ~30 lines in `SWSAnalogService::service_next_schedule_in_ms` — track time since last surface event, scale return value.
+- **Gain expected**: ~60-80 % reduction in average underwater current (most dive time is in the >2 min bucket for turtles).
+- **Risk**: latency on surface detection at very deep dives — capped at the configured slow rate (worst case 1-2 min before first SWS sample notices surface).
+- **No hardware change required.**
+- **Status**: TODO — easy win for next firmware sprint.
+
+### 2. AC-coupled SWS circuit (hardware revision)
+
+**Background**: current SWS biases the electrodes with DC pulses (`SWS_ENABLE_PIN` HIGH for ~1 ms, charges the cap through water resistance, SAADC reads, `SWS_ENABLE_PIN` LOW). Brief DC pulses still cause **galvanic corrosion** on submerged electrodes — slow electrochemical drift over deployment lifetime.
+
+**Existing hardware mitigation** (LinkIt V4 board): cap in parallel + Schottky diode in parallel as snubber/protection. *Note: the diode on the current board batch was reflowed reversed by the manufacturer and had to be removed — that protection is currently absent on field hardware.* Re-spin the PCB with correct orientation before next mass-flash.
+
+**Proposed AC-coupled topology** (next PCB revision):
+
+```
+nRF PWM (1-10 kHz) → SWS_ENABLE (square wave 0/3V3)
+                         │
+                  ┌──────┴──────┐
+                  │             │
+              Electrode 1    Electrode 2 (GND)
+                  (water = R varies with salinity)
+                  │
+              Series cap (~1 µF)  ← BLOCKS DC entirely
+                  │
+              Rectifier (diode + cap to GND)
+                  │
+              SAADC SWS_IN
+```
+
+- **Benefits**:
+  - Zero DC bias on electrodes → essentially no corrosion (proven on Aanderaa-style sensors deployed years in sea water)
+  - Same SAADC reading path, existing algo (threshold, adaptive cal) stays compatible
+- **BOM cost**: ~$0.30 extra (1 cap, 1-2 diodes, 1 resistor)
+- **Firmware effort**: add PWM driver for `SWS_ENABLE_PIN`, ~50 lines. RC delay (UNP08) maps to PWM frequency / detector RC time constant.
+- **Tradeoff**: requires PCB respin. Won't help current deployed devices.
+- **Status**: PCB revision V5 candidate. Validate with bench prototype first (square wave generator + electrode immersion test, measure conductivity reading stability vs DC pulsed baseline).
+
+### 3. Existing snubber / protection on V4 board
+
+Current LinkIt V4 SWS circuit has:
+- **Cap in parallel** between SWS_IN and GND: low-pass filtering, removes high-frequency noise from the SAADC reading.
+- **Schottky diode in parallel**: was intended as snubber/clamp, but the manufactured boards have it **reversed orientation** → had to be removed before flight. Field devices currently run without this protection.
+
+Action items:
+- Document the diode rework in the V4 hardware release notes
+- Re-spin layout with correct diode footprint orientation for V4.1 / V5
+
+---
+
+## Future test — AXL-triggered SWS (battery saving, untested)
+
+**Idea**: a still turtle (resting at bottom, sleeping) isn't going to surface in the next 5 s. The BMA400 accelerometer can fire an interrupt only when the turtle moves. If we sample SWS only when AXL detects motion, we skip most samples during long quiescent periods.
+
+**Prerequisites** (currently absent on LoRa build):
+- `ENABLE_AXL_SENSOR=ON` in [`scripts/build_linkitv4_lora.sh`](scripts/build_linkitv4_lora.sh) (currently OFF)
+- INT1_IMU wired to BMA400 (already routed on V4 PCB — P1.02 nRF)
+- BMA400 motion-detect mode: ~14 µA continuous
+
+**Proposed flow**:
+
+```
+Underwater state entered
+  ├─ Configure BMA400 motion threshold + duration
+  ├─ Enable BMA400 motion-detect interrupt (P1.02 wakeup)
+  └─ STOP periodic SWS scheduler  ← key saving
+
+BMA400 interrupt fires (turtle moves)
+  ├─ Wake nRF
+  ├─ Trigger ONE SWS sample (current SAADC path)
+  ├─ Algo decides surface vs underwater
+  └─ Re-arm BMA400 interrupt (or fall back to periodic scheduler if surface)
+
+Fallback safety timer
+  └─ Force SWS sample every N min even without AXL trigger
+      (covers "turtle floats motionless at surface" case)
+```
+
+**Expected gain**:
+- Quiescent turtle (resting): ~95 % saving on SWS sampling (sleep-only AXL = 14 µA vs periodic SWS ~200 µA).
+- Active turtle (swimming): ~0 % saving (AXL triggers constantly, SWS sampled as before).
+- Realistic average over deployment: ~30-50 % saving on underwater SWS budget.
+
+**Risks**:
+| Scenario | Severity | Mitigation |
+|---|---|---|
+| Turtle surfaces calmly with little movement → no AXL trigger → miss surface | Medium | Fallback timer every N min (configurable param e.g. `SWS_AXL_FALLBACK_S`) |
+| AXL false triggers from currents/drift → SWS sampled anyway | Low | Net effect: no saving but no harm |
+| Algo SWS calibration drift from irregular sampling | Low-Medium | Force periodic cal samples (e.g. every 30 min force-sample even if no motion) |
+| AXL motion threshold tuning | Medium | Bench-test with turtle motion data (existing AXL log captures available) |
+
+**Implementation outline** (~80-150 lines):
+1. Enable `AXL_SENSOR` in LoRa build
+2. New param `SWS_TRIGGER_ON_AXL_WAKEUP` (mirror of `GNSS_TRIGGER_ON_AXL_WAKEUP` GNP26)
+3. New param `SWS_AXL_FALLBACK_S` (force-sample interval if no motion)
+4. SWSAnalogService::service_next_schedule_in_ms reads these params:
+   - If AXL_TRIGGER enabled AND underwater AND last AXL event > N s ago → return long delay (fallback)
+   - Otherwise → current scheduling logic
+5. Subscribe to BMA400 wakeup events → kick SWS scheduler immediate on motion
+
+**Validation plan before merge**:
+1. Bench: simulate "motionless underwater for 1h" → measure PPK conso, confirm ~30 µA average (BMA400 idle + nRF baseline)
+2. Bench: simulate "surfacing calmly" (no AXL motion) → confirm fallback timer triggers SWS sample within N min
+3. Field: 1-week deployment with AXL_TRIGGER=ON on one tag, compare battery decay vs control tag with AXL_TRIGGER=OFF
+4. Combine with Adaptive sampling rate (#1 above) for max saving — synergistic, not exclusive
+
+**Status**: TODO — battery-saving experiment for next sprint. Estimated effort: 1 week (dev + bench + 1-week field).
+
+---
+
 *Source files*:
 - `core/services/sws_analog_service.hpp` — Header with SWSLogEntry, SWSLogFormatter, CalibPhase
 - `core/services/sws_analog_service.cpp` — Implementation
 - `core/services/uwdetector_service.hpp/.cpp` — Parent class (scheduling)
 - `core/configuration/calibration.hpp/.cpp` — Calibration class (SWS.CAL persistence)
+- `core/services/axl_sensor_service.hpp` — AXL service (BMA400 + interrupts)
+- `core/protocol/dte_params.cpp` — `GNSS_TRIGGER_ON_AXL_WAKEUP` (GNP26) as reference pattern
 
-*Last updated: 2026-03-30*
+*Last updated: 2026-05-14*

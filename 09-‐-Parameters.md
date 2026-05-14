@@ -261,7 +261,7 @@ These parameters control how the device detects whether the animal is submerged.
 |-----|------|---------|-------------|
 | UNP03 | SAMPLING_UNDER_FREQ | 1s | **Sampling interval underwater (seconds, FLOAT).** How often the SWS electrode is read while submerged. Lower = faster surface detection but more power. Sub-second values supported (e.g. `0.1` = 100 ms). Range: 0.1–86400 s. |
 | UNP04 | SAMPLING_SURF_FREQ | 10s | **Sampling interval at surface (seconds, FLOAT).** How often the SWS electrode is read while at the surface. Sub-second values supported (e.g. `0.5` = 500 ms). Range: 0.1–86400 s. |
-| UNP08 | UW_PIN_SAMPLE_DELAY | 1ms | **Initial RC charge time before ADC read.** Seed value for adaptive sample delay (100-5000µs). Auto-adjusts based on electrode contrast. |
+| UNP08 | UW_PIN_SAMPLE_DELAY_US | 1000µs | **Initial RC charge time before ADC read, in microseconds.** Seed value for the adaptive sample delay, clamped by UNP09/UNP10 (range 50–30000µs). Auto-adjusts based on electrode contrast. *Renamed from `UW_PIN_SAMPLE_DELAY` (was in ms) for unit consistency with UNP09/UNP10. Config version 0x1D→0x1E — old configs reset to default on first boot.* |
 
 ## Safety
 
