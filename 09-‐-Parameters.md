@@ -619,8 +619,8 @@ These values are read via `$STATR`:
 
 | Key | Name | Description |
 |-----|------|-------------|
-| POT03 | BATT_SOC | Battery state of charge (%). Fuel gauge on RSPB (STC3117), estimated from voltage on LinkIt V4. |
-| POT06 | BATT_VOLTAGE | Battery voltage in volts (e.g., 3.85). |
+| POT03 | BATT_SOC | Battery state of charge (%). Fuel gauge on RSPB (STC3117), estimated from voltage on LinkIt V4 via the per-chemistry LUT selected at build time (`BATTERY_CHEMISTRY`, see [Building → Battery Chemistry Profiles](https://github.com/arribada/linkit-v4-core/wiki/03-%E2%80%90-Building#battery-chemistry-profiles)). For Li-SOCl2 (`BATT_CHEM_LS17500_2P`), SOC is intrinsically coarse — prefer `BATT_VOLTAGE` for fine-grained tracking. |
+| POT06 | BATT_VOLTAGE | Battery voltage in volts (e.g., 3.85). Authoritative reading; preferred over `BATT_SOC` for Li-SOCl2 deployments. |
 | SYT01 | RTC_CURRENT_TIME | Current RTC value as Unix timestamp. On RSPB, this is approximate between GNSS fixes. |
 
 > POT05 (`LAST_FULL_CHARGE_DATE`) was removed in v4.x — see the Legacy /

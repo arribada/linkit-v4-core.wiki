@@ -139,12 +139,98 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `ARGOS_SMD` | OFF | Enable SMD satellite module (A+ protocol) |
-| `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor: ANALOG, FAKE, STC3117 |
+| `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor backend: ANALOG (nRF SAADC + voltage divider), FAKE (always 4.1 V), STC3117 (I2C fuel gauge). Discharge profile selected via `BATTERY_CHEMISTRY` (ANALOG only). |
+| `BATTERY_CHEMISTRY` | `BATT_CHEM_NCR18650_3100_3400` (cmake), `BATT_CHEM_LS17500_2P` (SMD/LoRa build scripts) | Battery cell chemistry / discharge profile (ANALOG monitor only). See [Battery Chemistry Profiles](#battery-chemistry-profiles). |
 | `GPS_FAKE_POSITION` | 0 | Simulate GPS fix at Saint-Paul, Reunion |
 | `GNSS_HAS_BACKUP_BATTERY` | 0 | Enable GNSS fast path when V_BCKP coin cell is fitted. When set to 1, the M10Q skips full reconfiguration on power-on if BBR (battery-backed RAM) data is still valid, reducing TTFF by ~2-3s. The driver validates BBR integrity by testing the high baud rate — if the coin cell is dead, it falls back to full configuration automatically. |
 | `EXT_GPIO5_DEVICE` | CAM | External GPIO5 device: CAM or BUZZER |
 | `DEBUG_LEVEL` | 3 | Debug verbosity (0=off, 3=trace) |
 | `CMAKE_BUILD_TYPE` | Debug | Debug or Release |
+
+## Battery Chemistry Profiles
+
+The `BATTERY_CHEMISTRY` flag selects a per-chemistry discharge LUT (mV → SOC %) and voltage range. Used only when `BATTERY_MONITOR_TYPE=ANALOG` (no effect on `STC3117` or `FAKE`).
+
+### Available chemistries
+
+| Value | Chemistry | Voltage range | Typical use |
+|-------|-----------|---------------|-------------|
+| `BATT_CHEM_S18650_2600` | Sony / Murata US18650VTC5 (Li-ion) | 3.2–4.2 V | Rechargeable Li-ion |
+| `BATT_CHEM_CGR18650_2250` | Panasonic CGR18650 (Li-ion) | 3.2–4.2 V | Rechargeable Li-ion |
+| `BATT_CHEM_NCR18650_3100_3400` | Panasonic NCR18650B (Li-ion) | 3.2–4.2 V | Rechargeable Li-ion (cmake default) |
+| `BATT_CHEM_LS17500_2P` | 2× Saft LS17500 in parallel (Li-SOCl2) | 2.7–3.7 V | Long-life primary, encapsulated wildlife trackers |
+
+### How to select
+
+The build scripts default to `BATT_CHEM_LS17500_2P` for SMD and LoRa LinkIt V4 variants:
+
+```bash
+./scripts/build_linkitv4_smd.sh   # uses LS17500_2P by default
+./scripts/build_linkitv4_lora.sh  # uses LS17500_2P by default
+```
+
+To override (e.g. test bench with rechargeable Li-ion 18650):
+
+```bash
+BATTERY_CHEMISTRY=BATT_CHEM_NCR18650_3100_3400 ./scripts/build_linkitv4_smd.sh
+```
+
+Or via raw cmake:
+
+```bash
+cmake -DBATTERY_CHEMISTRY=BATT_CHEM_LS17500_2P -DBATTERY_MONITOR_TYPE=ANALOG ..
+```
+
+Invalid values are rejected at CMake configure time.
+
+### LS17500_2P profile (Saft Li-SOCl2 in parallel)
+
+Two Saft LS17500 cells in parallel: 3.6 V nominal, ~7.2 Ah combined, fresh OCV ~3.65 V. Li-SOCl2 has a flat discharge plateau, so the LUT reports ~100 % until the plateau end (~3.55 V), then drops progressively to the cliff at ~3.0 V.
+
+| Battery voltage | SOC reported |
+|-----------------|--------------|
+| ≥ 3.65 V (fresh / plateau) | 99–100 % |
+| 3.50 V (mid-plateau)       | 95 % |
+| 3.40 V (end of plateau)    | 80 % |
+| 3.30 V (entering knee)     | 50 % |
+| 3.20 V (knee)              | 20 % |
+| 3.15 V                     | ~12 % |
+| 3.10 V (cliff)             | 5 % |
+| 3.00 V                     | 1 % |
+| ≤ 2.90 V                   | 0 % |
+
+⚠️ **Voltage-based SOC is intrinsically coarse for Li-SOCl2** (flat discharge curve). For fine-grained autonomy tracking, prefer `BATT_VOLTAGE` (POT06, mV) over `BATT_SOC` (POT03, %).
+
+✅ **Default thresholds map well to LS17500.** The firmware defaults `LB_THRESHOLD=10 %` (triggers ~3.16 V, just before the cliff) and `LB_CRITICAL_THRESH=5 %` (triggers 3.10 V, cliff entry). **No DTE param tuning required** for LS17500 deployments.
+
+### Hardware compatibility
+
+The nRF SAADC chain on LinkIt V4 (gain 1/5, internal ref 0.6 V, hardware divider `V_DIV_GAIN=1.443`) accepts 0–4.33 V on the battery rail. Both Li-ion (4.2 V max) and LS17500 (3.7 V max) fit comfortably without clipping. ADC resolution ≈ 0.26 mV/LSB.
+
+### Validation at first flash (before encapsulation)
+
+After flashing the first device of a batch and **before encapsulating the rest**:
+
+1. Measure battery voltage at the connector with a multimeter
+2. Read `BATT_VOLTAGE` (DTE param `POT06`, mV) over BLE/USB after ~1 s of boot
+3. Compare — tolerance **±20 mV**
+
+A larger discrepancy means `V_DIV_GAIN` (BSP) needs recalibration before encapsulating the rest. Once encapsulated, you cannot re-flash easily — validate every batch.
+
+### Adding a new chemistry
+
+To add a new chemistry (different cell or different parallel/series count):
+
+1. Add the enum entry in [`ports/nrf52840/core/hardware/nrf_battery_mon.hpp`](https://github.com/arribada/linkit-v4-core/blob/main/ports/nrf52840/core/hardware/nrf_battery_mon.hpp) (`BatteryChemistry` enum)
+2. Add the matching `BatteryProfile{min_mv, max_mv, soc_lut[11]}` entry in [`ports/nrf52840/core/hardware/nrf_battery_mon.cpp`](https://github.com/arribada/linkit-v4-core/blob/main/ports/nrf52840/core/hardware/nrf_battery_mon.cpp) (`battery_profiles[]` array), in the **same order** as the enum
+3. Update the validation regex in [`ports/nrf52840/CMakeLists.txt`](https://github.com/arribada/linkit-v4-core/blob/main/ports/nrf52840/CMakeLists.txt) (`BATTERY_CHEMISTRY` MATCHES line)
+
+Constraints (enforced by `static_assert` and the LUT layout):
+- LUT must have exactly **11 entries** (100 mV steps)
+- `max_mv − min_mv` must equal **1000**
+- Index 0 = `max_mv` = highest SOC; index 10 = `min_mv` = 0 % SOC
+
+The `static_assert` in `nrf_battery_mon.cpp` catches any enum/array size mismatch at compile time.
 
 ## RSPB-Specific Options
 
