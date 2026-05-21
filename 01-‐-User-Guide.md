@@ -29,6 +29,8 @@ Data is received through the Argos/Kineis satellite network and made available o
 # Power On / Off (LinkIt V4)
 
 The tracker uses a **reed switch** activated by a magnet. All actions require a **confirmation gesture**: hold, release, then re-engage the magnet within 2 seconds.
+<img width="700" height="420" alt="image" src="https://github.com/user-attachments/assets/c7ccf2ff-038e-4747-8975-46104ee5374c" />
+
 
 ## Power On (from Off state)
 
