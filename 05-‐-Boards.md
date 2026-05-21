@@ -102,6 +102,8 @@ PMU::powerdown()
 # LinkIt V4 KIM
 
 The default variant. Uses the CLS KIM2 module for Argos satellite communication over UART.
+<img width="1000" height="532" alt="image" src="https://github.com/user-attachments/assets/a7cb2997-fc74-4bc3-8516-387fade092b0" />
+<img width="1000" height="532" alt="image" src="https://github.com/user-attachments/assets/cdc9a203-c3fd-46f2-a598-000b263a1df5" />
 
 ## Argos Packet Sizes
 
