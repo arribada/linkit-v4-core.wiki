@@ -201,6 +201,7 @@ To compute the value: **add the decimal values** of each constellation you want 
 | GNP44 | GNSS_ANO_STALE_DAYS | 0-365 | 5 | **AssistNow Offline (ANO) staleness threshold in days.** ANO data older than this is considered stale — the receiver falls back to cold start timeout instead of warm start. **0 = never discard** (use ANO regardless of age). 5 days is aggressive but ensures fresh orbital data for marine deployments where timing matters. Increase to 14-25 days if BLE updates are infrequent. |
 | GNP45 | GNSS_FASTLOC_MODE | UINT (0-2) | 0 | **Fastloc mode.** `0`=OFF (no fallback), `1`=DEGRADED_PVT (send degraded GPS fix — ex-fastloc), `2`=CLOUDLOCATE (send raw GNSS measurement snapshot for cloud positioning). See [Satellite Message Format](10-%E2%80%90-Satellite-Message-Format). **Rétrocompatible:** ancien `false`=0, `true`=1. |
 | GNP46 | GNSS_CLOUDLOCATE_FORMAT | UINT (0-2) | 0 | **CloudLocate measurement format** (only when GNP45=2). `0`=MEASC12 (12B, needs position hint, compatible with sensor messages), `1`=MEAS20 (20B, autonomous, LDA2 only on Argos), `2`=MEAS50 (50B, LoRa only). MEAS50 on Argos board automatically falls back to MEAS20. |
+| GNP51 | GNSS_CLOUDLOCATE_ALWAYS | BOOL | false | **CloudLocate at every surface (override).** Default behavior captures raw measurements only on the FIRST surface acquisition of a session (cold-start path), then powers off as soon as a real fix arrives on subsequent warm surfaces — battery-friendly but no fallback if warm fix fails. When `true`, raw-meas is captured at EVERY SURFACING_BURST surface, regardless of whether a real fix is obtained, giving the cloud a position fallback even when warm-GPS misses the 30 s timeout. Trade-off: GPS stays on the full cold_acq_timeout each surface (~30 s with fresh ANO). Useful for short-surface species (turtles surfacing < 30 s). Requires `GNP45=2` and `ARGOS_MODE=SURFACING_BURST`. |
 | GNP47 | GNSS_BCKP_CHARGE_INT | UINT (0-86400 s) | 0 | **V_BCKP coin-cell charge mode — period.** Time in seconds between automatic charge sessions. `0` = scheduler disabled. When non-zero, the GPS service energises the GNSS rail every N seconds and parks the M10 in `UBX-RXM-PMREQ` backup mode (~15 µA) so the on-board V_BCKP charging circuit can top up the rechargeable coin cell / supercap. Used to preserve BBR/RTC/almanac across long-duration deployments. Typical value: 6h–24h (`21600`–`86400`). |
 | GNP48 | GNSS_BCKP_CHARGE_DUR | UINT (60-3600 s) | 300 | **V_BCKP coin-cell charge mode — duration.** Length of each scheduled charge session, in seconds. The M10 stays in backup sleep for this duration, then the rail is powered off. Must be long enough to allow the charging RC network to top up the cell — depends on the hardware design (typically 5–15 min). |
 | GNP49 | GNSS_BCKP_CHARGE_UW_ONLY | BOOL | false | **V_BCKP charge — underwater-only.** When `true`, a periodic tick fires only while the saltwater switch reports the device is submerged, and an in-progress charge session is **aborted immediately** if the device surfaces (so the normal `GNSS_TRIGGER_ON_SURFACED` cold-start flow can take over without delay). Recommended `true` for dive-mode trackers — no point charging the cell while the GPS could be acquiring a real fix. |
@@ -416,6 +417,8 @@ Requires `ENABLE_AXL_SENSOR`. 3-axis accelerometer with wakeup detection and act
 | AXP05 | AXL_SENSOR_ENABLE_TX_MODE | OFF | TX aggregation mode |
 | AXP06 | AXL_SENSOR_ENABLE_TX_MAX_SAMPLES | 1 | Max samples per TX |
 | AXP07 | AXL_SENSOR_ENABLE_TX_SAMPLE_PERIOD | 1000ms | TX sampling interval |
+| AXP10 | AXL_FIFO_ENABLE | false | **FIFO batch mode.** When true, read N samples from BMA400's hardware FIFO at each sample and return the average — improves noise rejection for sustained activity / mortality classification. When false (default), single-sample mode (legacy behavior). |
+| AXP11 | AXL_FIFO_SAMPLE_COUNT | 50 | **Samples per FIFO batch** (range 1–170). Only used when `AXP10=true`. Higher = more averaging but adds I2C latency at sample time. |
 
 ## Thermistor (NTC)
 
@@ -491,7 +494,7 @@ Requires `ENABLE_MORTALITY_SENSOR` at build time (auto-enabled on RSPB). Combine
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
 | LDP01 | LED_MODE | HRS_24 (1) | **Internal RGB LED behavior.** **OFF (0)**: LED always off — recommended for bird trackers (invisible, saves energy). **HRS_24 (1)**: LED active for the first 24 hours after boot — useful for initial deployment verification, then auto-disables. **ALWAYS (3)**: LED always active — useful for development and testing. Note: HRS_24 / ALWAYS only light the LED **during active events** (TX in progress, GNSS on, surface/dive transitions). Between events the LED is off — there is no "constantly lit" mode. |
-| LDP02 | EXT_LED_MODE | ALWAYS (3) | **External single-color LED.** Same modes as LED_MODE. Controls the optional external status LED connector. |
+| ~~LDP02~~ | ~~EXT_LED_MODE~~ | — | **DEPRECATED (slot 117 reserved).** External LED was an Icoteq Horizon / Artic-R2 era through-pot indicator. `EXT_LED_PIN` is **not wired** on LinkIt V4 or RSPB, so the param had no visible effect. Slot kept reserved (hidden from DTE PARMR/PARMW) for flash-layout backward compat. Old configs that still write LDP02 are silently ignored. |
 | LDP03 | LED_HRS24_RTC_CUTOFF | 0 (unset) | **RTC epoch at which the HRS_24 window expires** (DATESTRING / time_t). Auto-set by `GPSService` at the first valid GNSS fix to `(GNSS RTC + 24h)`, then read by `ledsm.cpp` to gate LEDs in HRS_24 mode. **Effective only on EXTERNAL_WAKEUP boards (RSPB)** — needed there because `system_timer` resets on every TPL5111 hard wake-up, so an uptime-based window would never expire. On regular boards (LinkIt) the HRS_24 window is `system_timer->get_counter() < 24h` and LDP03 is neither written nor read. `0` = not yet anchored (first fix pending); HRS_24 mode keeps LEDs visible until the anchor is set. |
 
 ---
@@ -610,6 +613,67 @@ These parameters are only available on `LORA_RAK3172=ON` builds (LinkIt V4 LoRa)
 | LRP13 | LORA_CFM | false | **Confirmed uplinks.** Request server acknowledgment for each message. Increases reliability but uses more airtime and battery (downlink RX windows). |
 | LRP14 | LORA_FPORT | 2 | **Application FPort.** LoRaWAN port number (1-223). Used by the server to route messages to the correct application handler. |
 | LRP15 | LORA_LP_MODE | 1 (standby) | **RAK3172 low-power mode.** 0 = stop mode (deepest sleep, slower wake), 1 = standby mode (faster wake, slightly higher idle current). |
+
+---
+
+# Rolling TX Rate Limiter (Plan 1 step 2)
+
+Hard cap on Argos TX inside a sliding time window. Disabled by default.
+Applies uniformly to **every** TX — including the first ping of a
+`SURFACING_BURST` cycle. The battery-saving guarantee deliberately takes
+precedence over the §5.3 first-TX-fast objective (CLAUDE.md). State persists
+in `.noinit` RAM with CRC16: survives soft reset, resets on real power cut.
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| RLP01 | RATE_LIMIT_EN | false | Master enable. |
+| RLP02 | RATE_LIMIT_WINDOW_S | 3600 | Sliding window size in seconds. |
+| RLP03 | RATE_LIMIT_MAX_TX | 10 | Max TX inside the window. Bounded 0..32 (ring buffer cap). 0 disables the cap. |
+
+When the cap is hit, the scheduler reschedules the next TX to the moment the
+oldest in-window entry rolls out (`oldest + WINDOW_S`).
+
+# Hauled vs At-Sea Mode (Plan 1 step 3)
+
+Auto-detects hauled-out animals based on continuous UW idle time. When
+engaged, substitutes a narrow set of communication-side params (Argos mode,
+TX interval, GNSS enable, GNSS strategy) — clones the LOW_BATTERY override
+pattern. Priority cascade: **LOW_BATTERY > HAULED > OUT_OF_ZONE > NORMAL**.
+
+Detection logic:
+- AT_SEA → HAULED: `(now - last_uw_event_rtc) > HAULED_IDLE_THRESHOLD_H × 3600`
+- HAULED → AT_SEA: `HAULED_RETURN_EVENTS` consecutive dive events (hysteresis)
+
+State (in-hauled flag + counters) persists in `.noinit` RAM with CRC16. Cold
+boot conservatively resets to AT_SEA — the device waits for evidence before
+substituting battery-saving params.
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| HMP00 | HAULED_DETECT_EN | false | Master enable. |
+| HMP01 | HAULED_IDLE_THRESHOLD_H | 24 | Hours dry before declaring HAULED. |
+| HMP02 | HAULED_RETURN_EVENTS | 3 | Consecutive dives to return AT_SEA. |
+| HMP10 | HAULED_ARGOS_MODE | LEGACY | Override `ARGOS_MODE` while hauled (uses same encoding as `ARP01`). |
+| HMP11 | HAULED_TR_NOM | 7200 | Override `TR_NOM` (TX interval, seconds) while hauled. |
+| HMP12 | HAULED_GNSS_EN | false | Override `GNSS_EN` while hauled. |
+| HMP13 | HAULED_GNSS_STRAT | 1 (REUSE_LAST) | GNSS strategy (`BaseGnssStrategy`): 0=FRESH (acquire new fix), 1=REUSE_LAST (use cached fix up to `GNP50` age), 2=OFF (Doppler-only). When OFF, `HMP12` is ignored. |
+
+# GNSS Strategy Reuse-Last (Plan 1 step 1)
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| GNP50 | GNSS_REUSE_FIX_MAX_AGE_S | 86400 | Max age (seconds) of a cached GPS fix that may be reused when `BaseGnssStrategy::REUSE_LAST` is selected (e.g. via `HMP13`). Stale fixes fall back to Doppler-only. 0 disables reuse entirely. |
+
+---
+
+# SMD Diagnostic (Read-only via PARMR)
+
+Internal SMD module state, exposed read-only for field-debug. Both are persisted in flash, survive reboot, and tell the field engineer "what timing profile is currently engaged" and "what modulation was last cached".
+
+| Key | Name | Encoding | Default | Description |
+|-----|------|----------|---------|-------------|
+| SMP00 | SMD_DEGRADED_MODE | UINT (0-1) | 0 | **SMD autofallback state flag.** `0` = FAST timings active (default). `1` = SAFE timings active — `SmdSat::degraded_mode_engage()` flipped this after 3 consecutive errors (cf [SMD Timing Optimizations](19-‐-SMD-Timing-Optimizations-and-Autofallback.md)). When `1`, every SMD operation uses the v4.1.4 SAFE delay constants until the retest window elapses. Persists in flash to survive WDT reset. Read-only via DTE — autofallback machinery is the only writer. |
+| SMP01 | ARGOS_CACHED_MODULATION | UINT (0-2) | 0 | **Cached Argos modulation enum** mirroring `SmdArgosModulation`. `0` = LDA2 (default), `1` = LDK, `2` = VLDA4. Set by SmdSat after the credentials-dirty path writes the master RCONF and reads it back via `read_radio_conf()`. Read-only via DTE — `switch_modulation()` and `write_credentials_from_config()` are the writers. Lets field engineers verify the device boots with the expected modulation without having to attach a logic analyser. |
 
 ---
 

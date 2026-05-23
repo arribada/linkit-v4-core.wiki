@@ -476,3 +476,34 @@ PARMW,MTP05,3          # 3 consecutive days to confirm
 PARMW,ARP54,1          # Enable adaptive modulation
 PARMW,RSP01,1          # Use RSPB_SHORT format (LDK, 122 bits)
 ```
+
+---
+
+# Cross-board features (Plan 1 + correctifs, 2026-05)
+
+The following sealed-device hardening features apply to **all board variants** (LinkIt V4 KIM, SMD, LoRa, RSPB):
+
+### LED freeze safety
+Each non-exempt LED FSM state arms a **10 s timeout**. If no FSM transition occurs in that window, the LED is forced off — protection against a stuck state machine (e.g. Argos TX that never returns a completion event) leaving the LED solid for hours. Exempt states (intentionally solid): all 4 pre-operational states, ConfigConnected, OTASuccess, BatteryCritical. Located in [ledsm.cpp](../core/sm/ledsm.cpp). Initially 5 s, bumped to 10 s to cover full SMD Argos TX (TCXO 5 s + RF ≈ 3 s + margin).
+
+### POF (Power-Off-Fail) hardening
+The brown-out interrupt handler no longer calls `save_params()` (commit `12fdd581`). Writing to LittleFS at brown-out was corrupting the filesystem in rare cases. Cooldown state is still persisted to `.noinit` RAM in the handler — that's safe (RAM write, no flash IO). LFS writes are limited to the **periodic config flush** (30 min) and **planned shutdown paths**, both of which run with stable Vbatt.
+
+### Coin cell / supercap charge (LinkIt V4)
+LS17500_2P chemistry support (`BATTERY_CHEMISTRY=BATT_CHEM_LS17500_2P`) ships at firmware default. The local coin cell / supercap charging circuit on the GNSS rail is now driven by a scheduled charge mode:
+
+- `GNSS_BCKP_CHARGE_INT` (GNP47, default 0=disabled): scheduling interval in seconds
+- `GNSS_BCKP_CHARGE_DUR` (GNP48, default 300=5 min): duration per session
+- `GNSS_BCKP_CHARGE_UW_ONLY` (GNP49, default false): only charge while underwater
+
+When activated, the M10Q is powered, parked in `UBX-RXM-PMREQ backup` (~15 µA), and the rail stays up for `GNSS_BCKP_CHARGE_DUR` to allow the charging RC network to top up the cell. Required for long-duration deployments where BBR / RTC / almanac must survive across multi-day power-down windows.
+
+### Sealed-device recovery
+Boot-fail counter + 5 exception barriers + smart WDT kicks. See [07 — Architecture § Sealed-Device Recovery](07-‐-Architecture.md) and [18 — Time-based Defenses](18-‐-Time-based-Defenses-and-RTC-Strategy.md).
+
+### SMD module specifics
+SMD-based boards (LinkIt V4 SMD, RSPB) additionally benefit from:
+- FAST/SAFE timing autofallback ([19 — SMD Timing Optimizations](19-‐-SMD-Timing-Optimizations-and-Autofallback.md))
+- Cold-reboot STM32WL on every soft reset (eliminates the "looks like a regression but isn't" pattern)
+- SMP00 / SMP01 read-only DTE diagnostics for field engineers
+

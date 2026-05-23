@@ -383,7 +383,7 @@ surface readings (`air < avg × 2`). This replaces the old absolute contrast gat
 which permanently blocked adaptation once water baseline was established, preventing
 correction of overestimated air baselines.
 
-**Changed:** Air floor raised from 5 to **20 ADC counts** (`AIR_BASELINE_FLOOR`).
+**Changed:** Air floor raised from 5 → 20 → **50 ADC counts** (`AIR_BASELINE_FLOOR`, current value) to match the empirical clean-dry-electrode range (~50-200 ADC counts with the RC circuit on 14-bit SAADC).
 
 **Added:** `adjust_sample_delay()` is called after any air recalibration to adapt
 the RC charge time to the new contrast ratio.
@@ -407,7 +407,7 @@ that `threshold_high` never exceeds ~86% of the water baseline, so actual water
 readings (even 10-15% below baseline) still cross the threshold.
 
 The recalibration applies if `new_air != old_air` (bidirectional) and `new_air < water`.
-Air is also floored at `AIR_BASELINE_FLOOR` (20 ADC counts) to prevent collapse.
+Air is also floored at `AIR_BASELINE_FLOOR` (50 ADC counts) to prevent collapse.
 
 ## Coherence Check (first sample + continuous)
 
@@ -714,7 +714,7 @@ callback restores the LED to its normal FSM-driven state.
 | `MIN_SURFACE_TIME_FOR_ADAPT` | 10 s | Minimum surface time before air adaptation starts |
 | Downward threshold | 0.7x | Downward air adaptation trigger (avg < air * 0.7) |
 | Downward proximity gate | air < avg × 2 | Blocked when air is already close to actual readings |
-| `AIR_BASELINE_FLOOR` | 20 | Air baseline cannot go below 20 ADC counts |
+| `AIR_BASELINE_FLOOR` | 50 | Air baseline cannot go below 50 ADC counts (matches clean dry-electrode range) |
 
 ### Air Recalibration on L-Override
 
@@ -972,4 +972,94 @@ Fallback safety timer
 - `core/services/axl_sensor_service.hpp` — AXL service (BMA400 + interrupts)
 - `core/protocol/dte_params.cpp` — `GNSS_TRIGGER_ON_AXL_WAKEUP` (GNP26) as reference pattern
 
-*Last updated: 2026-05-14*
+---
+
+# Robustness — 12 Safety Mechanisms
+
+A 2026-05 audit ([sws_robustness_analysis.md](../sws_robustness_analysis.md)) catalogued **12 independent safety mechanisms** that protect the SWS detection chain against environmental, hardware, and corruption failures. Below is the catalog with their guarantees.
+
+| # | Mechanism | Failure handled | Recovery time |
+|---|-----------|----------------|---------------|
+| M1 | `MAX_CONSECUTIVE_INVALID_ADC = 60` → force surface | ADC frozen / silicon failure | ~1 min |
+| M2 | `AIR_BASELINE_FLOOR = 50` clamp | Air baseline collapse below ADC noise floor | Immediate |
+| M3 | `THRESHOLD_MIN_ABOVE_AIR = 20` gap | Threshold colliding with air baseline | Immediate |
+| M4 | `MIN_WATER_AIR_RATIO = 3×` floor on water | Water baseline collapse below 3× air | Immediate |
+| M5 | 5-level surface detection (L1–L5) | False UW from waves / splash | Per-sample, robust to single spikes |
+| M6 | Stuck-state recovery (air collapsed + surface) | Dry-electrode death spiral | After `AIR_COLLAPSE_RECOVERY_SAMPLES = 5` |
+| M7 | Dive timeout cascade (3 levels → force-surface) | Stuck UW indefinitely | Max 3 × `UW_MAX_DIVE_TIME` (default 6 h) |
+| M8 | `UW_MIN_SURFACE_TIME` lockout (default 5 s) | Surface ↔ UW flapping in waves | Lockout absorbs the bounce |
+| M9 | CRC16 validation on calibration data | RAM / flash bit-flip corruption | Immediate (struct zeroed on mismatch) |
+| M10 | Debounced flash writes | Flash wear-out from stuck-low electrode | Limit ~1/N samples → 100 k cycles last > 1 year |
+| M11 | Periodic AIR recalibration (1 h) | Slow biofouling drift on air baseline | Every `SWS_ANALOG_CALIB_INTERVAL` |
+| M12 | Adaptive AIR UP/DOWN | Air baseline correction in either direction | Bounded EMA, guards against runaway drift |
+
+## 7.1 Dive-Timeout Cascade (M7) — escalating response
+
+When the SWS thinks it has been underwater for longer than `UW_MAX_DIVE_TIME` (default 2 h, **safety net only — not an expected condition**), the firmware escalates in 3 levels:
+
+```
+Timeout #1   → recalibrate water baseline UP from current filtered ADC.
+               Reset state timer. Stay UW.
+Timeout #2   → same. Counter = 2.
+Timeout #3   → Force surface. Lockout 30 s. Reset peak ADC + spike counter.
+               Save calibration to flash. Reset cascade counter.
+```
+
+This guarantees that no matter what sensor anomaly occurs, **the device returns to a surface-emitting state within 3 × UW_MAX_DIVE_TIME** (default 6 h). It is the last line of defense against permanent "stuck UW" — without this, a biofouled or electrically failed SWS could keep the device silent for the whole deployment.
+
+Cosmetic side effect: if `UW_MAX_DIVE_TIME` is set too low (< 30 min for a turtle that genuinely dives that long), legitimate long dives can trigger the cascade and **drift `threshold_water` upward over time**. See [sws_adaptive_water_down.md](../sws_adaptive_water_down.md) for the deferred adaptive-water-DOWN feature that would correct this in V4.2+.
+
+## 7.2 Stuck-State Recovery (M6) — air collapse + surface
+
+```cpp
+if (!m_current_state && m_calib.threshold_air < AIR_BASELINE_FLOOR) {
+    m_air_collapse_count++;
+    if (m_air_collapse_count >= AIR_COLLAPSE_RECOVERY_SAMPLES) {
+        // Re-seed air from current filtered ADC, floor at AIR_BASELINE_FLOOR
+        // Reset peak (decayed below water → corrupting threshold cap)
+        // Save calibration to flash (debounced)
+    }
+}
+```
+
+Triggers when the device believes it's at surface but the air baseline has collapsed below the absolute floor (50 ADC counts). The proactive recovery re-seeds calibration from current readings before the slower `UW_MAX_DIVE_TIME` cascade has to fire. Defense-in-depth.
+
+## 7.3 Coverage Matrix — 20 Failure Scenarios Analysed
+
+The audit catalogued 20 failure scenarios across 6 categories. Summary:
+
+| Category | Scenarios | Auto-recovered | Bounded | Non-recoverable |
+|----------|-----------|----------------|---------|-----------------|
+| ADC hardware | 3 | 2 | 1 | — |
+| Calibration drift | 4 | 3 | 1 | — |
+| Environmental | 4 | 3 | 1 | — |
+| Memory / flash | 3 | 3 | — | — |
+| Exotic modes | 4 | 4 | — | — |
+| Hardware permanent | 2 | — | — | 2 (S-19, S-20) |
+| **Total** | **20** | **15 (75%)** | **3 (15%)** | **2 (10%)** |
+
+The 2 non-recoverable scenarios are **physical hardware failures** (SWS pin physically disconnected, severe biofouling sealing the electrode) — irreparable by firmware. The firmware degrades to "always surface" mode in those cases and keeps transmitting; only the position quality is affected.
+
+**No scenario where both surface and underwater become simultaneously undetectable was found.** See [sws_robustness_analysis.md](../sws_robustness_analysis.md) for the full scenario-by-scenario analysis.
+
+# Test coverage
+
+The SWSAnalog and SWSAnalogFlash test groups (35 + 27 = 62 tests) cover the safety mechanisms above:
+
+| Scenario | Validating tests |
+|----------|------------------|
+| ADC invalid handling | QA13_InvalidAdcRejectedNoStateCorruption, QA16_AdcSaturationDetected |
+| Biofouling progression | QA6_BiofoulingProgressiveLongTerm, QA18_GradualBiofoulingAdaptation |
+| Air baseline floor | QA8_PeriodicAirRecalib_RespectsFloor, QA14_StuckElectrodeAtZeroPreservesFloor |
+| Dive timeout cascade | QA12_DiveTimeoutEscalation_AllowsNextDive, QA15_FullDiveTimeoutCascade |
+| Wave splash robustness | QA5_SplashWaveOnSurface |
+| Spike rejection | QA3A/QA3B_SpikeRejection, QA11_AntiSpike_RecoversAfterStalePeak |
+| CRC validation | QA19_CrcIntegrityRepeatedCalibration, QA17_StaleFlashCalibrationRejected |
+| Persistence | FlashPersistence_SurvivesReboot |
+| Recovery cycles | RCode06_PostRebootRecalibSafe, QA20_CalibrationSurvivesServiceRestart |
+
+All 62 tests pass at the latest validation (2026-05).
+
+---
+
+*Last updated: 2026-05-22*

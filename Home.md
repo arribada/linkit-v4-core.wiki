@@ -43,18 +43,29 @@ See [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%9
 
 ## Wiki Structure
 
+### Getting started
 1. [User Guide](https://github.com/arribada/linkit-v4-core/wiki/01-%E2%80%90-User-Guide) - Activate, configure, and deploy your tracker
 2. [Developer Quick Start](https://github.com/arribada/linkit-v4-core/wiki/02-%E2%80%90-Developer-quick-start) - Build firmware from source
 3. [Building the Project](https://github.com/arribada/linkit-v4-core/wiki/03-%E2%80%90-Building) - CMake configuration and build options
 4. [Programming the Module](https://github.com/arribada/linkit-v4-core/wiki/04-%E2%80%90-Programming) - Flashing, debugging, DFU
+
+### Hardware & Architecture
 5. [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards) - Hardware specs and configuration per board
 6. [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands) - DTE protocol and commands
 7. [Firmware Architecture](https://github.com/arribada/linkit-v4-core/wiki/07-%E2%80%90-Architecture) - Code structure and design patterns
 8. [Development Guide](https://github.com/arribada/linkit-v4-core/wiki/08-%E2%80%90-Development-guide) - Adding parameters, services, sensors
+
+### Configuration & Behaviour
 9. [Parameters Definition](https://github.com/arribada/linkit-v4-core/wiki/09-%E2%80%90-Parameters-Definition) - All configurable parameters and their purpose
 10. [Satellite Message Format](https://github.com/arribada/linkit-v4-core/wiki/10-%E2%80%90-Satellite-Message-Format) - Argos & LoRa packet encoding, bit layouts, decoding
-11. [LinkIt UW Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) - Underwater mode, SWS algorithm, Argos TX modes
+11. [LinkIt UW Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) - Underwater mode + HAULED + cooldown gates
 12. [RSPB Bird Tracker](https://github.com/arribada/linkit-v4-core/wiki/12-%E2%80%90-RSPB-Mortality-Tracker) - TPL5111 duty cycling, battery modes, mortality detection
-13. [SWS Algorithm](https://github.com/arribada/linkit-v4-core/wiki/13-%E2%80%90-SWS-Algorithm) - SWS analog detection algorithm deep-dive
-14. [Argos TX Modes](https://github.com/arribada/linkit-v4-core/wiki/14-%E2%80%90-Argos-TX-Modes) - All Argos modes (OFF, Pass Prediction, Legacy, Duty Cycle, Doppler, Surfacing Burst), parameters, and decision guide
+13. [SWS Algorithm](https://github.com/arribada/linkit-v4-core/wiki/13-%E2%80%90-SWS-Algorithm) - SWS analog detection deep-dive + 12 safety mechanisms
+14. [Argos TX Modes](https://github.com/arribada/linkit-v4-core/wiki/14-%E2%80%90-Argos-TX-Modes) - All Argos modes + first-TX latency optims + decision guide
 15. [Test Checklist](https://github.com/arribada/linkit-v4-core/wiki/15-%E2%80%90-Test-Checklist) - Pre-deployment test checklist for all board variants
+
+### Advanced topics — robustness & autofallback (added Plan 1, 2026-05)
+18. [Time-based Defenses & RTC Strategy](https://github.com/arribada/linkit-v4-core/wiki/18-%E2%80%90-Time-based-Defenses-and-RTC-Strategy) - **Virtual RTC, boot-fail counter, exception barriers, cooldown gates** — read first for any sealed-deployment debug
+19. [SMD Timing Optimizations & Autofallback](https://github.com/arribada/linkit-v4-core/wiki/19-%E2%80%90-SMD-Timing-Optimizations-and-Autofallback) - FAST vs SAFE, cold-reboot gotcha, runtime autofallback
+20. [Rate Limiter](https://github.com/arribada/linkit-v4-core/wiki/20-%E2%80%90-Rate-Limiter) - Rolling-window TX cap (RLP01–RLP03)
+21. [HAULED-Mode Auto-detection](https://github.com/arribada/linkit-v4-core/wiki/21-%E2%80%90-HAULED-Mode-Auto-detection) - Animal-stranded detection + comm overrides (HMP00–HMP13)

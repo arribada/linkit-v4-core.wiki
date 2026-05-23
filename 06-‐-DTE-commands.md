@@ -83,9 +83,13 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [PWRON](#pwron----power-onoff-components) | Power on/off components |
 | [SWSST](#swsst----sws-calibration-status) | Read SWS calibration status |
 | [SWSTST](#swstst----sws-test-mode) | Start/stop SWS test mode |
+| [SWSCAL](#swscal----sws-guided-calibration) | Start/cancel LED-assisted SWS air/water calibration |
+| [SWSSTATS](#swsstats----sws-diagnostic-counters) | Read (or read+clear) persistent SWS diagnostic counters |
 | [GNSSI](#gnssi----gnss-device-info) | Read GNSS module info |
 | [GNSSA](#gnssa----gnss-almanac-status) | Read GNSS almanac status |
 | [GNSSBCKP](#gnssbckp----gnss-backup-cell-charge-mode) | Trigger / stop the V_BCKP coin-cell charge mode |
+| **RF Test Commands** | |
+| [COMCW](#comcw----continuous-wave-rf-test) | Start/stop CW RF emission (SMD / LoRa) for certification / antenna test |
 | **LoRa/Bridge Commands** | |
 | [LORATX](#loratx----lora-test-transmission) | Manual LoRa test TX |
 | [GNSSBR](#gnssbr----gnss-bridge-mode) | GNSS bridge mode (USB ↔ u-blox M10Q UART) |
@@ -682,6 +686,109 @@ $SWSTST#001;1\r
 → $O;SWSTST#001;1\r
 ```
 
+## SWSCAL -- SWS Guided Calibration
+
+LED-assisted air/water baseline calibration. Used at deployment time to teach the device the correct air/water ADC thresholds for the actual mounting + electrode geometry. Only on builds with `ENABLE_SWS_ANALOG=1`.
+
+### Workflow
+
+1. Device must be in **ConfigurationState** (reed-switch 3 s or BLE connected).
+2. **Hold the tracker in air** (electrode dry).
+3. Issue `$SWSCAL#001;1\r` to start. The synchronous response carries the current snapshot (status=0 initially).
+4. The firmware samples air for ~5 s while flashing LED.
+5. **Submerge the tracker** in saltwater (or in the deployment water) when LED indicates.
+6. Firmware samples water for ~5 s.
+7. When done, an **async response** is emitted with `status=1` (success) or `status=2` (failure). The GUI must listen for this second frame.
+8. The new calibration is persisted to flash (`SWS.CAL`) and is effective immediately.
+
+### Request
+
+```
+$SWSCAL#001;1\r              # Start guided calibration
+$SWSCAL#001;0\r              # Cancel an in-progress calibration
+```
+
+| Arg | Type | Description |
+|-----|------|-------------|
+| `action` | UINT | 1 = start, 0 = cancel |
+
+### Synchronous response (immediate snapshot)
+
+```
+$O;SWSCAL#LEN;<status>,<air>,<water>\r
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `status` | UINT | 0 = pending / in progress, 1 = completed OK, 2 = failed/cancelled |
+| `air` | UINT | Air baseline ADC (0-16383). 0 if not yet sampled. |
+| `water` | UINT | Water baseline ADC (0-16383). 0 if not yet sampled. |
+
+### Async response (calibration completed, ~10 s later)
+
+Same envelope, with `status=1` and final air/water values.
+
+### Errors
+
+- `PARAM_KEY_UNRECOGNISED` (6) — build has `ENABLE_SWS_ANALOG=0` (LoRa builds typically)
+- `MISSING_ARGUMENT` (3) — no action argument
+
+### Notes
+
+- Calling `SWSCAL,1` automatically stops any running `SWSTST` test mode first.
+- If BLE flaps mid-calibration, the async response is routed through whichever channel is current when calibration completes (BLE or USB) — the GUI should handle either.
+- LED behavior during calibration is independent of `LED_MODE`.
+
+## SWSSTATS -- SWS Diagnostic Counters
+
+Read (or read + clear) the persistent SWS safety-mechanism counters introduced by the 2026-05 audit (R-MON-02). Each counter tracks how many times a specific recovery / safety path has fired since the last clear — used to detect sensor drift, biofouling, or hardware issues from field-recovered devices. Only on builds with `ENABLE_SWS_ANALOG=1`.
+
+### Request
+
+```
+$SWSSTATS#001;0\r            # Read counters
+$SWSSTATS#001;1\r            # Clear AND read (atomic)
+```
+
+| Arg | Type | Description |
+|-----|------|-------------|
+| `action` | UINT | 0 = read-only, 1 = clear then read (returns post-clear values, all zeroes) |
+
+### Response
+
+```
+$O;SWSSTATS#LEN;<stuck_rec>,<coh_recalib>,<dive_to>,<force_surf>,<spike_rej>,<peak_inc>,<saadc_retry>\r
+```
+
+| # | Field | Triggered by |
+|---|-------|--------------|
+| 1 | `stuck_rec` | Air-baseline collapse + surface state ⇒ proactive recovery (M6 in [13 — SWS Algorithm § Robustness](13-‐-SWS-Algorithm.md)) |
+| 2 | `coh_recalib` | Coherence recalibration after baseline drift |
+| 3 | `dive_to` | `UW_MAX_DIVE_TIME` exceeded (water baseline recalibrated up) |
+| 4 | `force_surf` | Cascade level 3 fired — surface forced after 3 consecutive `UW_MAX_DIVE_TIME` events |
+| 5 | `spike_rej` | Single-sample spike rejection |
+| 6 | `peak_inc` | Peak ADC marked incoherent (decayed below water/2) and reset |
+| 7 | `saadc_retry` | SAADC re-init retry after `NRFX_ERROR_INVALID_STATE` |
+
+### Interpretation guide for field-recovered devices
+
+| Pattern | Likely cause |
+|---------|--------------|
+| `dive_to > 0` | Sensor stuck UW longer than `UW_MAX_DIVE_TIME` — likely sensor drift, biofouling, or hyper-saline pocket. Investigate. |
+| `force_surf > 0` | Cascade level 3 fired — definite sensor anomaly. Check electrode physically. |
+| `stuck_rec > 0` | Dry-electrode death spiral detected and recovered. Possible water seal compromise. |
+| `spike_rej > N/day` | Noisy environment (vibration, RF interference?). Not a defect by itself. |
+| `saadc_retry > 0` | SAADC silicon needing re-init. Below the M1 threshold = fine; if > 60 in a row, force-surface kicks in. |
+
+### Errors
+
+- `PARAM_KEY_UNRECOGNISED` (6) — build has `ENABLE_SWS_ANALOG=0`
+- `MISSING_ARGUMENT` (3) — no action argument
+
+### Persistence
+
+Counters live in `SWSAnalogService` static state, persisted to flash on save. Survive reboots. Use `action=1` to reset (for tests or before a fresh deployment).
+
 ## GNSSI -- GNSS Device Info
 
 Query u-blox M10Q hardware ID and firmware version. Powers on GNSS automatically if not cached.
@@ -856,6 +963,84 @@ AT+DEVEUI=?                  # Direct AT command to RAK3172
 ```
 
 Common RUI3 commands: `AT+VER=?`, `AT+BAND=?`, `AT+DEVEUI=?`, `AT+JOIN=1:0:10:8`. Async events `+EVT:JOINED`, `+EVT:TX_DONE`, `+EVT:RX_...` are forwarded to the GUI as they arrive.
+
+---
+
+# RF Test Commands
+
+## COMCW -- Continuous Wave RF Test
+
+Trigger a **Continuous Wave (CW)** RF emission on the satellite or LoRa module. Used for **regulatory certification** (FCC, CE, etc.), antenna tuning measurements, and end-of-line production tests.
+
+**Module support**:
+
+| Build | Behavior |
+|-------|----------|
+| `ARGOS_SMD=1` | Forwards to SMD `cw_start()` / `cw_stop()` STM32WL commands |
+| `LORA_RAK3172=1` | Forwards to RAK3172 `cw_start()` / `cw_stop()` AT commands (auto-wakes module if powered off) |
+| KIM2 build (no SMD, no LoRa) | Returns `status=0, info="CW not supported on this module"` |
+
+### Request
+
+```
+$COMCW#001;0\r                              # Stop CW emission
+$COMCW#011;1,401650000,22,30\r              # Start CW: 401.65 MHz, 22 dBm, 30 s
+```
+
+| Arg | Type | Range | Required | Description |
+|-----|------|-------|----------|-------------|
+| `mode` | UINT | 0 or 1 | yes | 0 = stop, 1 = start |
+| `freq_hz` | UINT | module-specific | yes (mode=1) | Carrier frequency in Hz. SMD: ~401.6 MHz Argos band. LoRa: 863-928 MHz band-dependent. |
+| `power_dbm` | UINT | 0-30 | yes (mode=1) | TX power in dBm. SMD typical 22 dBm at antenna. LoRa max 14 dBm in EU868. |
+| `duration_s` | UINT | 0-3600 | optional | Max emission duration in seconds. 0 = no auto-stop, must call `mode=0` to stop. Safe default: 30-60 s. |
+
+### Response
+
+```
+$O;COMCW#LEN;<error_code>,<status>,<info>\r
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `error_code` | UINT | Always 0 (frame-level OK). Real status is in next field. |
+| `status` | UINT | 0 = success, 1 = failure |
+| `info` | TEXT | Human-readable status: `"CW start OK"`, `"CW stop OK"`, `"CW start failed"`, `"CW not supported on this module"`, `"SMD not available"`, `"LoRa not available"` |
+
+### Errors
+
+- `MISSING_ARGUMENT` (3) — `mode` missing, or `mode=1` and `freq_hz`/`power_dbm` missing
+- Status field = 1 if module rejects (out-of-band frequency, hardware fault, module not detected)
+
+### Safety / regulatory notes
+
+- **CW emission is illegal outside test environments.** Only use in screened RF chambers or with regulator authorization.
+- Always set a `duration_s` ≤ 60 s for protection — a stuck-on CW emission drains the battery in minutes and may violate spectrum rules.
+- After successful `cw_start`, the module is in a **non-normal state**. `mode=0` (stop) must be issued before normal TX can resume. A reboot also recovers.
+- For LoRa: `cw_stop` resets the RAK3172 module (clean state restore).
+
+### Example sequences
+
+**SMD certification (~60 s burst at 401.65 MHz, 22 dBm):**
+```
+$COMCW#011;1,401650000,22,60\r
+→ $O;COMCW#011;0,0,CW start OK
+... (60 s emission, auto-stop) ...
+```
+
+**Manual start/stop:**
+```
+$COMCW#015;1,401650000,22,0\r              # Start, no auto-stop
+→ $O;COMCW#011;0,0,CW start OK
+... (measurement) ...
+$COMCW#001;0\r                              # Stop
+→ $O;COMCW#012;0,0,CW stop OK
+```
+
+**LoRa CW test (EU868 channel, 14 dBm):**
+```
+$COMCW#011;1,868100000,14,30\r
+→ $O;COMCW#011;0,0,CW start OK
+```
 
 ---
 

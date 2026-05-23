@@ -274,8 +274,9 @@ See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
-| `LED_MODE` | `LDP01` | Internal LED behavior |
-| `EXT_LED_MODE` | `LDP02` | External LED behavior |
+| `LED_MODE` | `LDP01` | Internal RGB LED behavior |
+
+> **Note:** `EXT_LED_MODE` (LDP02) is **deprecated** (slot reserved, hidden from DTE). The external LED was an Icoteq Horizon / Artic-R2 era feature not wired on LinkIt V4 or RSPB. See [Parameters § LED](09-‐-Parameters.md).
 
 | Value | Mode | Behavior |
 |-------|------|----------|

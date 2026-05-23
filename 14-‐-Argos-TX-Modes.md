@@ -477,4 +477,57 @@ Is the tracker in low-battery emergency?
 
 ---
 
-*Last updated: 2026-04-16*
+# First-TX Latency Optimizations (since v4.1.5)
+
+For SURFACING_BURST in particular (priority #3 in [CLAUDE.md](../CLAUDE.md): first TX after surface must be FAST), four optimizations have been layered to bring end-to-end Doppler #1 latency from ~2.0 s down to ~155 ms in the warm case.
+
+| Optim | Commit | Saving | Mechanism |
+|-------|--------|--------|-----------|
+| Pre-warm Doppler packet | `555c324f` | Build is moved off the critical path | `prepare_doppler_packet()` called at dive event (UW=true) and on each peer-event while underwater (battery + ADC available). Packet is ready in RAM when surface arrives. Refresh threshold 1 h. |
+| Skip `state_idle` on warm-packet path | `acf24506` | ~40-100 ms | When `m_packet_buffer.length() > 0` at end of `state_load_kmac`, go straight to `transmit_pending` instead of routing through `state_idle` first. |
+| Shorten VDD discharge after dive | `acf24506` | ~50-100 ms | If `now - m_last_power_off_ms >= 5 s` (natural decay during dive), skip the redundant VDD discharge wait at next power-on. The sealed turtle case always satisfies this. |
+| Cold-reboot STM32WL on every soft reset | `6018ace9` | Avoids cascade failure | Eliminates the "looks like a regression but isn't" pattern where leftover STM32WL state from previous SPI session produces INVALID_CMD bursts. See [19 — SMD Timing Optimizations § 2](19-‐-SMD-Timing-Optimizations-and-Autofallback.md#2-the-cold-reboot-gotcha-must-respect). |
+
+**End-to-end latency budget** (typical sealed deployment, ANO data fresh):
+
+```
+T+0      Surface event (SWS L1-L5 detection)
+T+0      ArgosTxService::notify_peer_event(UW=false) → m_is_surfacing_burst=true
+T+0      service_next_schedule_in_ms → return 0 → schedule_at(now)
+T+5ms    process_doppler_burst() — pre-built packet retrieved
+T+10ms   SmdSat::send() → power_on() → state_starting
+T+25ms   state_powering_on (FAST 20 ms + VDD-decay skip)
+T+55ms   state_idle_pending (SPI boot 30 ms)
+T+115ms  state_load_kmac (TCXO=0 if warm, LPM, skip explicit KMAC reload)
+T+125ms  state_transmit_pending (skip state_idle)
+T+135ms  initiate_tx SPI cmd, VPA released
+T+155ms  RF modulation ACTIVE on antenna  ← critical path end
+```
+
+Cold-path (full re-init, ANO stale): ~600-1400 ms — see [19 — SMD Timings § 3.4](19-‐-SMD-Timing-Optimizations-and-Autofallback.md#34-cumulative-gain-fast-vs-safe).
+
+# Rolling rate limiter — applies to ALL TX
+
+`RATE_LIMIT_EN` (RLP01, off by default) caps total Argos TX in a sliding window (default 10 / hour). When the limit is reached, **even the first ping of a SURFACING_BURST is deferred**. This is the single intentional exception to "first-TX fast" priority — battery preservation (priority #2) wins over latency (priority #3).
+
+See [20 — Rate Limiter](20-‐-Rate-Limiter.md) for design and field-debugging.
+
+# HAULED mode override
+
+When the device has been dry for > `HAULED_IDLE_THRESHOLD_H` hours (default 24 h, opt-in via `HAULED_DETECT_EN`), the comm-side params are overridden to a conservative HAULED profile (typically LEGACY mode + 2 h interval + GNSS off or REUSE_LAST). Cooldown / rate-limit gates still apply on top.
+
+See [21 — HAULED-Mode Auto-detection](21-‐-HAULED-Mode-Auto-detection.md) for full state machine and parameter overrides.
+
+# SMD timing FAST/SAFE autofallback
+
+On `ARGOS_SMD=1` boards (LinkIt V4 SMD, RSPB), the SMD module's timing constants are runtime-selectable between **FAST** (default, ~155 ms first TX) and **SAFE** (v4.1.4 timings, ~330 ms first TX). After 3 consecutive errors, the autofallback engages SAFE and persists `SMD_DEGRADED_MODE=1`. Retest FAST after `m_safe_trust_window_hours` (initial 1 h, doubles on each failure, cap 24 h).
+
+See [19 — SMD Timing Optimizations & Autofallback](19-‐-SMD-Timing-Optimizations-and-Autofallback.md).
+
+# GNSS Strategy: REUSE_LAST
+
+When `gnss_strategy = BaseGnssStrategy::REUSE_LAST` (e.g. via `HMP13=1` in HAULED mode, or any future per-phase override from Plan 2), the depth-pile cache is consulted instead of powering on the GPS. A cached fix older than `GNSS_REUSE_FIX_MAX_AGE_S` (GNP50, default 24 h) is rejected, and the firmware falls back to Doppler-only TX automatically. This is the **standard low-power positioning path** when the animal is unlikely to have moved (HAULED, deep sleep cycles).
+
+---
+
+*Last updated: 2026-05-22*

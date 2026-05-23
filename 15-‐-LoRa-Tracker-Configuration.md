@@ -90,7 +90,7 @@ PARMW ARP16 4           # ARGOS_DEPTH_PILE = 4 (accumulate 4 GPS entries per pac
 
 > **Note** — `ARGOS_DEPTH_PILE` (ARP16) is also used by the LoRa stack despite the
 > "ARGOS_" prefix. It governs how many of the latest GPS fixes are packed into a
-> LoRa GPS_MULTI v2 packet (max **5** on DR0-2, **13** on DR3, **15** on DR4-5).
+> LoRa GPS_MULTI v2 packet (max **7** on DR0-DR2 (51 B payload, auto-truncate), **15** on DR3-DR5 — capped by the 4-bit count field in the packet header). See the LoRa Data Rate table below for the exact per-DR breakdown.
 > The legacy DTE param `GNSS_NBLASTFIX_TOSEND` was removed in v4.x — use
 > `ARGOS_DEPTH_PILE` instead. Some GUIs may still display "GNSS_NBLASTFIX_TOSEND"
 > but should internally map to the same DTE key `ARP16`.

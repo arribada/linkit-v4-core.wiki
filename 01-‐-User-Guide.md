@@ -188,7 +188,7 @@ $PARMR#000;
 - **GPS Model:** Sea (`GNP11=5`)
 - **GPS Trigger on Surfaced:** Yes (`GNP25=1`)
 
-See the [GUI Parameter Reference](GUI-Parameter-Reference.md) "Scenario A" for a detailed walkthrough.
+See the [Parameters page](09-‐-Parameters.md) for the full parameter reference (range, defaults, encoding) and [LinkIt UW Behavior § Argos TX modes](14-‐-Argos-TX-Modes.md) for the per-mode decision guide.
 
 ## Bird Tracking (RSPB)
 
@@ -254,9 +254,10 @@ See [Programming](03-Programming.md) for details.
 
 # Next Steps
 
-- [GUI Parameter Reference](GUI-Parameter-Reference.md) — Full parameter list and deployment scenarios
-- [DTE Commands Reference](06-DTE-Commands.md) — Complete command protocol
-- [Board Variants](05-Boards.md) — Hardware differences between boards
-- [LinkIt UW Behavior](11-LinkIt-UW-Behavior.md) — Underwater mode, SWS, Argos TX modes
+- [Parameters Definition](09-‐-Parameters.md) — Full parameter list, ranges, defaults, encodings
+- [DTE Commands Reference](06-‐-DTE-commands.md) — Complete command protocol
+- [Board Variants](05-‐-Boards.md) — Hardware differences between boards
+- [LinkIt UW Behavior](11-‐-Linkit-UW-Behavior.md) — Underwater mode, SWS, cooldown, HAULED
+- [Argos TX Modes](14-‐-Argos-TX-Modes.md) — All 6 Argos modes with decision guide
 - [RSPB Tracker](12-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
 - [Developer Quick Start](02-Developer-Quick-Start.md) — Building firmware from source

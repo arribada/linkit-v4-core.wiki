@@ -60,7 +60,7 @@ def verify_lda2(frame24: bytes) -> bool:
 
 ## 1.1 - Short Packet (GNSS Single Fix)
 
-**Type ID: 1 (`001`). 96 bits / 12 bytes.** Used when `ARGOS_DEPTH_PILE=1` or only one fix is available.
+**Type ID: 0 (`000`). 96 bits / 12 bytes (LDK modulation).** Used when `ARGOS_DEPTH_PILE=1` or only one fix is available. Header `000` is shared with the Long Packet — receivers disambiguate by frame size (12 B LDK = Short, 24 B LDA2 = Long).
 
 ### Bit Layout
 

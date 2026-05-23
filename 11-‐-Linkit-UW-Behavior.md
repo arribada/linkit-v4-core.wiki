@@ -597,4 +597,38 @@ When `LED_MODE=OFF`, no LED fires on state transitions. The SWS Test Mode (`SWST
 
 ---
 
-*Last updated: 2026-03-30*
+# Long-term inactivity: HAULED-Mode
+
+Added in Plan 1 (commit `a54a06f2`, 2026-05). When the device fails to detect a dive event for `HAULED_IDLE_THRESHOLD_H` hours (default 24 h), it engages **HAULED mode** — overriding the comm-side configuration to a lower-cadence preset (typically LEGACY 2 h, GNSS off or REUSE_LAST).
+
+Why this matters for sealed deployments:
+
+- A bird tracker stuck in a tree, a turtle hauled on a beach or in a fisherman's boat — these scenarios would otherwise produce sustained surfacing-burst Argos cycles until the battery dies.
+- HAULED is **fully reversible**: after `HAULED_RETURN_EVENTS` (default 3) confirmed dives, the device returns to AT_SEA mode automatically.
+- State (`in_hauled`, `last_uw_event_rtc`, return counter) persists in `.noinit` RAM + CRC16 and survives WDT reset.
+
+See [21 — HAULED-Mode Auto-detection](21-‐-HAULED-Mode-Auto-detection.md) for full state machine, parameters (HMP00–HMP13), and field-debugging guide.
+
+---
+
+# Robustness defenses for time-based features
+
+The cooldown gate, HAULED-mode and rate limiter all depend on RTC-based deltas. Three defenses ensure they work reliably across the deployment lifecycle:
+
+1. **Virtual RTC fallback** — when GNSS has never produced a fix, the firmware boots with `rtc->settime(1)` so `rtc->is_set()` returns true everywhere. Relative-time math works; only absolute UTC is wrong (cf [18 — Time-based Defenses](18-‐-Time-based-Defenses-and-RTC-Strategy.md)).
+
+2. **Periodic LAST_KNOWN_RTC save (M1a)** — every 30 minutes, `GenTracker::periodic_config_flush()` writes the current RTC to flash. On WDT reset, the firmware restores from `LAST_KNOWN_RTC` (validated range 1 … year 2100) and re-arms all time-based features without loss of continuity.
+
+3. **Cooldown gates in 3 services** — `GPSService::service_next_schedule_in_ms`, `ArgosTxService::service_next_schedule_in_ms`, and `SWSAnalogService::service_next_schedule_in_ms` all check `ServiceManager::is_in_cooldown(now)` at the top. This kills any latent scheduled task posted before cycle complete (boot path, surface event arriving early) without changing FSM state.
+
+For the boot-fail counter and exception barriers that further protect sealed deployments against permanent freezes, see [18 — Time-based Defenses § 3](18-‐-Time-based-Defenses-and-RTC-Strategy.md#3-boot-fail-counter--sealed-device-recovery).
+
+---
+
+# Rolling rate limiter (RLP01–RLP03)
+
+Added in Plan 1 (commit `a54a06f2`, 2026-05). When enabled (`RATE_LIMIT_EN=true`, off by default), caps the total number of Argos TXes inside a sliding window (default 10 TX / hour). Applies to **every TX** including the first ping of a SURFACING_BURST — the single Plan 1 exception to the "first-TX fast" priority. See [20 — Rate Limiter](20-‐-Rate-Limiter.md).
+
+---
+
+*Last updated: 2026-05-22*

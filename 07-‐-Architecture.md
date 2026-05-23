@@ -166,7 +166,7 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 
 # Configuration System
 
-The configuration system manages 211 typed parameters stored in flash memory. Parameters are accessed by ParamID enum and exposed to pylinkit via 5-character DTE keys.
+The configuration system manages **240 ParamID slots** (`__PARAM_SIZE = 240` in [base_types.hpp](../core/protocol/base_types.hpp)) stored in flash memory, of which ~210 are live parameters and the rest are reserved/deprecated slots kept for flash-layout backward compatibility. Parameters are accessed by ParamID enum and exposed to pylinkit / GUI via 5-character DTE keys (`ARP01`, `GNP05`, etc.). See [09 — Parameters](09-‐-Parameters.md) for the complete table.
 
 ## ConfigurationStore
 
@@ -564,3 +564,55 @@ A special broadcast path exists for underwater state changes:
 ServiceManager::notify_underwater_state(bool is_underwater);
 ```
 This notifies all services simultaneously, allowing them to defer scheduling when submerged, trigger GNSS acquisition on surfacing, or start/stop dive mode tracking.
+
+---
+
+# Sealed-Device Recovery (Plan 1 + correctifs, 2026-05)
+
+For trackers deployed sealed for 12+ months without operator access, three independent recovery layers protect against unexpected freezes:
+
+### Layer 1 — Boot-fail counter with progressive recovery
+
+A `.noinit`-RAM struct tracks consecutive boot failures, CRC16-protected:
+
+```cpp
+struct BootFailNoinit {
+    uint16_t consecutive_failures;
+    uint8_t  factory_reset_attempted;
+    uint16_t crc;
+};
+```
+
+`BootState::entry()` increments on every boot, cleared on successful `OperationalState::entry()`. Cascade:
+
+| Failures | Action |
+|----------|--------|
+| 1–2 | Normal — ErrorState → soft reset retry |
+| 3 | `configuration_store->factory_reset()`, set `factory_reset_attempted=1`, soft reset |
+| ≥ 5 | Fall through to `OffState` (last resort, magnet required to wake) |
+
+Located in [core/sm/gentracker.cpp](../core/sm/gentracker.cpp) (`BootState::entry`, `ErrorState::entry`).
+
+### Layer 2 — Exception barriers
+
+5 strategic try/catch blocks ensure a panic in any single subsystem does NOT cascade into a permanent freeze:
+
+| Barrier | Catches | Recovery |
+|---------|---------|----------|
+| `GenTracker::periodic_config_flush()` | `save_params()` throws | Log, continue. Next 30-min flush retries. |
+| `OperationalState::exit()` | Each destructive step (LED, BLE stop, stopall, save_params, battery unsubscribe) | Each independently caught, next step still runs. |
+| `BootState::entry()` | `factory_reset()` itself throws | Log, soft reset anyway. |
+| `ServiceManager::stopall()` | Per-service `stop()` exception **+** per-service WDT kick | One bad service doesn't stop the others. |
+| `service.cpp::reschedule()` | Service-level throws | Reset `m_is_initiated`, reschedule cleanly. |
+
+### Layer 3 — Watchdog with smart kicks
+
+The 15-min nRF WDT is kicked by `GenTracker::kick_watchdog()` posted at HIGHEST priority every ~13.5 min (90 % of period). For long blocking operations, additional explicit kicks are added:
+
+- `BootState::entry()` before `factory_reset()`, after, and around filesystem mount/format
+- `ServiceManager::stopall()` between each service
+- `PMU` long delays (firmware-update reboot countdown)
+
+This means a single subsystem hang is bounded by the WDT (15 min max), then the boot-fail counter handles the recovery cycle. Worst-case unattended recovery: ~75 min (5 × 15 min) before falling through to OffState.
+
+See [18 — Time-based Defenses & RTC Strategy](18-‐-Time-based-Defenses-and-RTC-Strategy.md) for the full architecture including RTC handling under sealed operation.
