@@ -116,8 +116,8 @@ The RGB LED provides visual feedback on the tracker state:
 
 1. Put the tracker in configuration mode (magnet gesture above)
 2. Use one of these tools to connect via Bluetooth Low Energy:
-   - **LinkIt GUI** — graphical configuration tool
-   - **pylinkit** — Python command-line tool
+   - **Linkit Device Config Tool (GUI)** — graphical configuration tool, available at **<https://devices.arribada.org>**. Use it to provision credentials, push parameter templates, run DFU firmware updates over BLE, and pull field logs. Recommended for non-developers.
+   - **pylinkit** — Python command-line tool (for scripting and automation)
 
 ## Via USB (LinkIt V4 only)
 
@@ -188,7 +188,7 @@ $PARMR#000;
 - **GPS Model:** Sea (`GNP11=5`)
 - **GPS Trigger on Surfaced:** Yes (`GNP25=1`)
 
-See the [Parameters page](09-‐-Parameters.md) for the full parameter reference (range, defaults, encoding) and [LinkIt UW Behavior § Argos TX modes](14-‐-Argos-TX-Modes.md) for the per-mode decision guide.
+See the [Parameters page](09-‐-Parameters.md) for the full parameter reference (range, defaults, encoding) and [Satellite Communication § TX modes](11-‐-Satellite-Communication.md#part-b--tx-modes-arp01) for the per-mode decision guide.
 
 ## Bird Tracking (RSPB)
 
@@ -257,7 +257,7 @@ See [Programming](03-Programming.md) for details.
 - [Parameters Definition](09-‐-Parameters.md) — Full parameter list, ranges, defaults, encodings
 - [DTE Commands Reference](06-‐-DTE-commands.md) — Complete command protocol
 - [Board Variants](05-‐-Boards.md) — Hardware differences between boards
-- [LinkIt UW Behavior](11-‐-Linkit-UW-Behavior.md) — Underwater mode, SWS, cooldown, HAULED
-- [Argos TX Modes](14-‐-Argos-TX-Modes.md) — All 6 Argos modes with decision guide
+- [Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md) — UW detection, SWS algorithm, cooldown, HAULED
+- [Satellite Communication](11-‐-Satellite-Communication.md) — KIM / SMD SPI / SMD UART, all 6 Argos TX modes, message formats, decision guide
 - [RSPB Tracker](12-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
 - [Developer Quick Start](02-Developer-Quick-Start.md) — Building firmware from source

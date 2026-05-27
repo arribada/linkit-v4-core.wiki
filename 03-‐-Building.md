@@ -138,14 +138,25 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ARGOS_SMD` | OFF | Enable SMD satellite module (A+ protocol) |
-| `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor backend: ANALOG (nRF SAADC + voltage divider), FAKE (always 4.1 V), STC3117 (I2C fuel gauge). Discharge profile selected via `BATTERY_CHEMISTRY` (ANALOG only). |
+| `ARGOS_SMD` | OFF | Enable SMD satellite module (A+ protocol). Mutually exclusive with `LORA_RAK3172`. |
+| `SMD_UART` | OFF (i.e. SPI) | Compile-time transport selector for the SMD module — when ON, drives `SMD_UART=1` define and selects [`smd_sat_cmd_at.hpp`](https://github.com/arribada/linkit-v4-core/blob/main/ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd_at.hpp); when OFF, drives `SMD_SPI=1` and selects [`smd_sat_cmd_spi.cpp`](https://github.com/arribada/linkit-v4-core/blob/main/ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd_spi.cpp). Requires `ARGOS_SMD=ON`. |
+| `SMDSAT_AUTOFALLBACK_ENABLED` | 1 (auto when `ARGOS_SMD=ON`) | Compile the FAST/SAFE timing autofallback machinery (consecutive-error counter, trust window, SMP00 persistence). Always ON in shipping builds — turn OFF only for SMD bring-up/RF lab work that needs deterministic FAST timings without runtime degradation. |
+| `SMDSAT_USE_SAFE_TIMINGS` | 0 | Force-start in SAFE timings on next boot. Useful for debug — operator can flash a build that ignores the FAST values entirely. Persistent SMP00 still wins if it says SAFE. |
+| `LORA_RAK3172` | OFF | Use RAK3172-SiP LoRa module instead of Argos satellite. Mutually exclusive with `ARGOS_SMD`. |
+| `LORA_DCS_ENABLE` | ON | Enforce LoRaWAN duty-cycle on the RAK3172 (`AT+DCS=1`) per ETSI EN 300 220 (EU868: 1 % / 0.1 % / 10 % per sub-band). **Turning OFF is legal only for shielded RF bench testing — never in production EU deployment.** |
+| `LORA_POWER_OFF_UNDERWATER` | OFF | On every dive event, cut `SAT_PWR_EN` to 0 V (module 0 µA, ~2 s full boot on next surface). Default OFF keeps Stop2 standby (~1.7 µA, ~10 ms wake) for short turtle surfacings. Turn ON only when surfacing duration is reliably > 10 s. |
+| `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor backend: `ANALOG` (nRF SAADC + voltage divider), `FAKE` (always 4.1 V), `STC3117` (I²C fuel gauge). Discharge profile selected via `BATTERY_CHEMISTRY` (ANALOG only). |
 | `BATTERY_CHEMISTRY` | `BATT_CHEM_NCR18650_3100_3400` (cmake), `BATT_CHEM_LS17500_2P` (SMD/LoRa build scripts) | Battery cell chemistry / discharge profile (ANALOG monitor only). See [Battery Chemistry Profiles](#battery-chemistry-profiles). |
 | `GPS_FAKE_POSITION` | 0 | Simulate GPS fix at Saint-Paul, Reunion |
-| `GNSS_HAS_BACKUP_BATTERY` | 0 | Enable GNSS fast path when V_BCKP coin cell is fitted. When set to 1, the M10Q skips full reconfiguration on power-on if BBR (battery-backed RAM) data is still valid, reducing TTFF by ~2-3s. The driver validates BBR integrity by testing the high baud rate — if the coin cell is dead, it falls back to full configuration automatically. |
-| `EXT_GPIO5_DEVICE` | CAM | External GPIO5 device: CAM or BUZZER |
-| `DEBUG_LEVEL` | 3 | Debug verbosity (0=off, 3=trace) |
-| `CMAKE_BUILD_TYPE` | Debug | Debug or Release |
+| `GNSS_HAS_BACKUP_BATTERY` | 0 | Enable GNSS fast path when V_BCKP coin cell is fitted. When set to 1, the M10Q skips full reconfiguration on power-on if BBR data is still valid, reducing TTFF by ~2-3 s. The driver validates BBR integrity by testing the high baud rate — if the coin cell is dead, it falls back to full configuration automatically. |
+| `CAM_ENABLE` | 0 | Enable external camera trigger on `GPIO_EXT_GPIO4/5`. Mutually exclusive with `BUZZER_ENABLE` (they share GPIO5). |
+| `BUZZER_ENABLE` | 0 | Enable buzzer on `GPIO_EXT_GPIO5`. Mutually exclusive with `CAM_ENABLE`. |
+| `ENABLE_SWS_LOG` | 0 | Compile the persistent SWS flash logger (`SWSLogEntry` written to LFS on every `detector_state()` call). Adds ~1 KB Flash + ~50 bytes RAM. Required for post-deployment analysis of SWS algorithm behavior. Retrieve via DTE `$DUMPD`. |
+| `ENABLE_SWS_ANALOG` | 1 (auto) | Compile the SWS analog detection chain. Auto-set to 1 unless `BOARD=RSPB` (where SWS is irrelevant for bird trackers). |
+| `DEBUG_LEVEL` | 3 | Debug verbosity (0 = off, 3 = trace). Compile-time gate on `DEBUG_*` macros. |
+| `CMAKE_BUILD_TYPE` | Debug | Debug or Release. Release defines `NDEBUG` and forces `g_debug_mode = NONE` at startup — see [Release build behaviour](#release-build-behaviour--debug-output-is-off-by-default). |
+| `EXTERNAL_WAKEUP` | (auto when `BOARD=RSPB`) | TPL5111 periodic wakeup timer support. |
+| `WAKEUP_PERIOD` | 6300 (RSPB) | TPL5111 wakeup interval in seconds (~1h45). Only effective with `EXTERNAL_WAKEUP=1`. |
 
 ## Battery Chemistry Profiles
 
@@ -355,6 +366,40 @@ cmake ... \
 cmake ... -DCMAKE_BUILD_TYPE=Release ..
 ```
 
+## Release build behaviour — debug output is OFF by default
+
+When the firmware is built with `CMAKE_BUILD_TYPE=Release` (i.e. `NDEBUG` defined by CMake), the **default runtime debug channel is forced to `NONE`** at startup:
+
+```cpp
+// ports/nrf52840/main.cpp
+#ifdef NDEBUG
+BaseDebugMode g_debug_mode = BaseDebugMode::NONE;  // Release: silent on USB/UART/BLE
+#elif defined(BOARD_RSPB)
+BaseDebugMode g_debug_mode = BaseDebugMode::UART;   // Debug RSPB → UART
+#else
+BaseDebugMode g_debug_mode = BaseDebugMode::USB_CDC; // Debug LinkIt → USB CDC
+#endif
+```
+
+**Consequence in field deployment:**
+
+- **USB CDC enumeration is suppressed** — if you plug a Release-built device into a host, no virtual serial port appears. Prevents host OS interference, electrical risk (epoxied tag in salt water + USB host), and idle current from USB-D+ pull-up.
+- **UART debug TX line stays idle** — no current on the debug pin.
+- **BLE NUS data characteristic produces no debug stream** — only DTE responses to explicit requests.
+- **`system.log` flash logging is unaffected** — the on-flash CSV log under LFS keeps writing normally, retrievable via BLE+DTE in configuration mode.
+
+**To override at runtime** (e.g. for a Release device that needs temporary diagnostics):
+
+```
+PARMW,DBP01,1     # Force USB_CDC output even in Release build
+PARMW,DBP01,2     # Force BLE_NUS output
+PARMW,DBP01,3     # Confirm NONE (default for Release)
+```
+
+The override persists in flash via `DEBUG_OUTPUT_MODE` (DBP01). See [09 — Parameters § Debug](09-‐-Parameters.md) for details.
+
+**Idle current saving** : with `NONE`, the USB-D+ enumeration and the BLE NUS data pipe are not initialised at boot — the device sleeps at ~10 µA instead of ~1.9 mA on a USB-tethered Debug build. Critical for the 1-year sealed mission budget.
+
 For detailed board-specific documentation see [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards).
 
 # Building Unit Tests
@@ -387,3 +432,59 @@ The `ENABLE_*` flags have a cascading effect through the codebase:
 5. **`ports/nrf52840/`** - Hardware drivers are conditionally compiled
 
 Slots in the ParamID enum and `config_store.hpp` defaults array are **always reserved** even when a sensor is disabled. This ensures stable parameter indexing across builds with different sensor configurations.
+
+# CI Workflows (GitHub Actions)
+
+Two workflows live in [`.github/workflows/`](https://github.com/arribada/linkit-v4-core/tree/main/.github/workflows):
+
+| Workflow | File | Trigger | Purpose |
+|---|---|---|---|
+| **Build Firmware** | `build.yml` | Manual (`workflow_dispatch`) | Compile a fully customized firmware variant and download artifacts |
+| **Tests** | `tests.yml` | `push` / `pull_request` to `main`, manual | Run unit tests, SWS group, turtle simulation |
+
+## Build Firmware workflow
+
+Pick a config from the Actions UI (Run workflow). Inputs:
+
+- **Board** (`LINKIT` / `RSPB`), **Comm module** (`KIM` / `SMD_SPI` / `SMD_UART` / `LORA`)
+- **Sensors**: independent checkboxes for `AXL`, `PRESSURE`, `THERMISTOR`, `SEA_TEMP`, `ALS`, `CDT`, `PH`, `MORTALITY`, `SWS_LOG`, `GNSS_BBR`, `CAM`
+- **System features**: `BUZZER`, `BATTERY_MONITOR_TYPE`, `LORA_DCS`, `LORA_POWER_OFF_UNDERWATER`, `DEBUG_LEVEL`
+
+Validation rejects invalid combinations before launching cmake (e.g. `comm=LORA` with `board=RSPB`, `thermistor` + `sea_temp` both true, `mortality=true` without `axl`/`thermistor`).
+
+Requires `NRFUTIL_PKG_KEY_PEM` repository secret for signed merged firmware. Without it the workflow still produces `*.hex / *.elf / *_dfu.zip` but skips `*_merged.hex` and `*_app_settings.hex`.
+
+Artifacts (named `<variant>-<TAG>`):
+- `LinkIt_board-<TAG>.hex` — application only (`nrfjprog --sectorerase`)
+- `LinkIt_board_merged-<TAG>.hex` — app + bootloader + softdevice + settings (`--chiperase`)
+- `LinkIt_board_app_settings-<TAG>.hex` — app + settings
+- `LinkIt_board_dfu-<TAG>.zip` — signed DFU OTA package
+- `LinkIt_board-<TAG>.elf` — symbol file
+- `build_config.txt` — full record of CMake flags + commit hash + date
+
+Uses the project [`Dockerfile`](https://github.com/arribada/linkit-v4-core/blob/main/Dockerfile) (Ubuntu 22.04 + ARM GCC 10.3 + nrf-command-line-tools + nrfutil + mergehex) with GHA layer cache.
+
+## Tests workflow
+
+Three jobs run in parallel after a shared compile step:
+
+| Job | Command |
+|---|---|
+| Build host test binaries | `cmake -GNinja && ninja TrackerTests TurtleSimulation` |
+| Unit tests | `./TrackerTests -ojunit -p -xg SWS` (all groups except SWS, `-p` isolates each test) |
+| SWS tests | `./TrackerTests -p -g SWSAnalog` *and* `-g SWSAnalogFlash` |
+| Turtle simulation | `./TurtleSimulation -v` (1-year mission, emits HTML report) |
+
+`concurrency` cancels in-progress runs on the same ref. JUnit reports under `tests/reports/{unit,sws}/`.
+
+### Adding a new test group
+
+1. Add `mything_test.cpp` under [`tests/src/`](https://github.com/arribada/linkit-v4-core/tree/main/tests/src) using `TEST_GROUP(MyGroup)`.
+2. Register source in [`tests/CMakeLists.txt`](https://github.com/arribada/linkit-v4-core/blob/main/tests/CMakeLists.txt).
+3. The unit-tests job picks it up automatically (runs everything except `SWS`). Long-running groups: exclude via `-xg <YourGroup>`, run in own job.
+
+### Maintenance notes
+
+- Updating the Dockerfile rebuilds the image once and re-caches it.
+- GitHub workflow input limit: 25 per `workflow_dispatch` (currently 18 used).
+- Removed: the legacy `Jenkinsfile` was deleted when GHA landed.

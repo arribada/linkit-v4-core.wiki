@@ -1,6 +1,54 @@
-# LoRa Tracker Configuration — Aggressive TX for Sea Turtles
+# 12 — LoRa Communication
 
-This guide covers the optimal LoRa configuration for sea turtle trackers where **surfacing time is short** (30s–2min) and **every second counts**.
+Complete reference for the **LoRa terrestrial communication subsystem** (RAK3172-SiP, Semtech SX1262, LoRaWAN 1.0.3). Covers ABP vs OTAA activation, EU868 / DR trade-offs, ETSI DCS compliance, packet formats, ChirpStack/TTN setup, and the key behavioral differences with the Argos satellite stack documented in [11 — Satellite Communication](11-‐-Satellite-Communication.md).
+
+> **Source**: [`ports/nrf52840/core/hardware/lora_rak3172/`](../../ports/nrf52840/core/hardware/lora_rak3172/), [`core/services/lora_tx_service.cpp/hpp`](../../core/services/lora_tx_service.cpp), [`core/services/lora_packet_builder.hpp/cpp`](../../core/services/lora_packet_builder.hpp).
+> **CMake**: `LORA_RAK3172=ON` — mutually exclusive with `ARGOS_SMD=ON`.
+
+---
+
+## Differences vs Argos Satellite (cheatsheet)
+
+| Aspect | **Argos (KIM2 / SMD)** | **LoRa (RAK3172)** |
+|---|---|---|
+| **Coverage** | Global satellite (CLS / Kineis) | Terrestrial gateway-dependent (range 2-30 km LoS per DR) |
+| **Module** | KIM2 (CLS) or STM32WL co-MCU (SMD) | RAK3172-SiP (SX1262) |
+| **Bus** | UART (KIM/SMD-UART) or SPI 125 kHz (SMD-SPI) | UART |
+| **Protocol** | Argos legacy CLS (KIM) or A+ binary KMAC (SMD) | LoRaWAN MAC 1.0.3 |
+| **Security** | A+ KMAC AES-128 (SMD only) | LoRaWAN AppKey + session keys (OTAA) / fixed keys (ABP) |
+| **Power-off between TX** | Always — `SAT_PWR_EN=LOW` | Optional (`LORA_POWER_OFF_UNDERWATER`); default OFF → standby Stop2 ~1.7 µA |
+| **First-TX latency (warm)** | ~155 ms (SMD FAST) | ~10 ms (standby wake) |
+| **First-TX latency (cold)** | ~600-900 ms (SMD) / ~2 s (KIM) | ~2.8 s (cold boot + configure) |
+| **Modulations** | LDK (12 B) / LDA2 (24 B) / VLDA4 (3 B) | SF7–SF12, BW 125/250 kHz — DR0-DR7 (EU868) |
+| **Payload limit per TX** | 24 B (LDA2 max) | 51 B (DR0-DR2) → 222 B (DR4-DR5) |
+| **Packet header** | 3-bit type field | 14-bit common header (type 3 + flags 4 + voltage 7) |
+| **CRC** | LDA2: firmware CRC8 byte 23; LDK/VLDA4: modem-added | LoRaWAN MIC (4 B) added by stack |
+| **GPS Multi format** | 3 fixes max per LDA2 frame, fixed 4-bit delta-time-loc | 5-15 fixes per frame (DR-dependent), per-entry 16-bit DELTA_T_MIN (newest-first) |
+| **CloudLocate raw blob** | MEASC12 (12 B) or MEAS20 (20 B) | MEASC12 / MEAS20 / **MEAS50** (50 B, LoRa only) |
+| **Sensor packet** | 5-bit self-describing mask, capped at 184 useful bits | 6-bit mask, AXL always includes die temp (budget permitting) |
+| **Duty-cycle regulation** | None — Argos has its own ground-segment policy | **ETSI EN 300 220 enforced by RAK3172** (`AT+DCS=1`): 1 % on g1/g4, 0.1 % on g2, 10 % on g3 |
+| **Adaptive Data Rate (ADR)** | N/A | Optional (`LORA_ADR`, default off for mobile turtle) |
+| **TX cost (per packet, max payload)** | ~210 µAh per Doppler TX (Argos) | ~3.3 mAh at SF7/14 dBm for 100 ms; ~120 mA peak |
+| **Pass scheduling** | PASS_PREDICTION (mode 1) with AOP data | Any time — `LORA_DCS` enforces inter-TX gap |
+| **Rate limiter (RLP01-03)** | Applies | Does **not** apply (rate limiter is Argos-only in current firmware) |
+
+**Net implication for SURFACING_BURST**:
+- Argos can fire **first ping at ~155 ms** post-surface; LoRa fires at ~10 ms warm (standby) but the configure path adds ~2.8 s if the RAK3172 was fully powered off (`LORA_POWER_OFF_UNDERWATER=ON` or cold boot).
+- LoRa **DR3+ is the practical floor** for sea turtles with MEAS50 fastloc; lower DR works but with ToA ≥ 1 s and 50-300 s off-time afterwards which won't fit a 30 s surfacing.
+- LoRa **payload budget is much larger** — you can pack 13 GPS fixes per packet on DR3 vs Argos's 3-fix LDA2 limit.
+
+---
+
+## What's new in v4.1.7 / v4.1.8 (LoRa-relevant)
+
+- **SURFACING_BURST cached GPS/Fastloc on 1st ping** (`36ddd114`): Phase-1 surfacing burst previously sent pure status pings (battery only, no position) until a live fix arrived. Now the **1st ping carries the most recent cached position** between the last GPS fix and the last Fastloc/degraded PVT. If no cached position exists (first deployment, no prior fix ever), a single status-pure ping is sent then the burst is **silenced** (`m_is_surfacing_burst=false`, `m_awaiting_surfacing=true`) until the next surfacing event. END_OF_DOPPLER cooldown is armed for parity with the max-msg-reached branch. Scheduler change: the 1st-ping CloudLocate defer (waiting up to `GNSS_ACQ_TIMEOUT` for raw) is **skipped when any cached position is available** — 1st TX fires immediately at surface using the cache as "prepared underwater" content.
+- **New cache `m_last_fastloc_log_entry`** in `ConfigurationStore` (RAM), populated by `gps_service::task_process_degraded_gnss_data` alongside the existing `m_last_gps_log_entry` FIX cache.
+- **Skip `state_idle` on standby wake** (`e322fb26`, v4.1.8): when a packet is queued on standby wake, the LoRa state machine goes directly to TX (saving ~100 ms on the surface critical path — mirrors the Argos warm-packet skip). Guarded by `m_config_reload_pending` so a PARMW between dive warm-up and surface still drops the stale packet and reconfigures.
+- **Log demotions on hot paths** (`e322fb26`): `state_power_on retry`, `state_standby_enter`, `state_transmit_enter`, progressive ping interval, 6 payload dumps (gps/sensor/status_burst including cached). LFS commit was ~50-300 ms per emit. ~5-10 min/day TX time recovered on a 1-yr deployment.
+- **LPM readback** (`e322fb26`): `AT_GET_LPM` / `AT_GET_LPMLVL` enum entries + cmd table rows appended (existing ATCmd enum values stay stable — `AT_SLEEP_NOW` stays at 45). `LRP15 LORA_LP_MODE` docstring updated to reflect Stop1 (~3 µA, wake-on-UART1) vs Stop2 limitation on this PCB.
+- **CloudLocate 1st STATUS skipped when FASTLOC_MODE=CLOUDLOCATE** (`654dcc9e`): the 1st surfacing-burst ping is deferred up to `GNSS_ACQ_TIMEOUT` waiting for raw data. Saves one TX per surfacing burst on the happy path. Safety fallback: if GPS never emits raw before the timeout, a normal STATUS ping fires.
+- **`MAC_TX_TIMEOUT/MAC_ERROR` no longer arms AFTER_LAST_TX cooldown** (`dbcca4fe`): `is_tx_finished` now distinguishes `MAC_TX_DONE` from `MAC_TX_TIMEOUT/MAC_ERROR`.
+- **AFTER_LAST_TX / AFTER_FIRST_GNSS only re-arm cooldown when NOT in cooldown** (`dea5d734`): DUTY_CYCLE / LEGACY / PASS_PREDICTION modes were creeping the cooldown timer forward by one interval per cycle (TX fired during cooldown reset `m_cooldown_armed`). Now gated.
 
 ---
 
@@ -108,7 +156,7 @@ PARMW ARP16 4           # ARGOS_DEPTH_PILE = 4 (accumulate 4 GPS entries per pac
 > 16-bit `DELTA_T_MIN` (minutes-back). Entries are now emitted **newest-first**.
 > This fixes timestamp reconstruction when surfacings are irregular. The server
 > decoder MUST be updated before flashing firmware that emits this format — see
-> [Satellite Message Format § 2.2](10-‐-Satellite-Message-Format.md#22---gps-multi-v2-0b001).
+> [12 — LoRa § Packet formats](#format-dencodage-des-packets-lora).
 
 ### Timing Breakdown — Fastest Path (ABP + DR5 + Standby)
 
@@ -313,7 +361,7 @@ Si le firmware tourne sur un device déployé et que tu ne peux pas mettre à jo
 | DR4 | SF8/125 kHz  | −126 dBm | 222 B | ~209 B | 3-6 km | ~330 ms (129 B) | ~33 s | Gateway à portée moyenne |
 | **DR5** | SF7/125 kHz  | −123 dBm | 222 B | ~209 B | **2-4 km** | ~180 ms (129 B) | ~18 s | **Gateway proche** (< 3 km), max TX/h |
 
-> **Voir tableau complet** (avec ToA status / GNSS Multi par count, lecture pratique par profil de tortue) → [Satellite Message Format § 2.6](10-‐-Satellite-Message-Format#26---lora-data-rate-vs-packet-size-range--time-on-air).
+> **Voir tableau complet** (avec ToA status / GNSS Multi par count, lecture pratique par profil de tortue) → [12 — LoRa § DR Trade-offs](#dr-trade-offs-for-turtle-deployments).
 
 **Recommandation par scénario :**
 - **Gateway côtière proche** (< 3 km, lagon/bouée) → **DR5** — 15 fixes / packet, 18 s entre TX, idéal pour bursts rapides
@@ -653,7 +701,7 @@ function decodeUplink(input) {
 }
 ```
 
-> **Note :** Un décodeur complet est à implémenter en suivant le format défini dans `LoRaPacketBuilder` (voir [Satellite Message Format](10-‐-Satellite-Message-Format)).
+> **Note :** Un décodeur complet est à implémenter en suivant le format défini dans `LoRaPacketBuilder` (voir [12 — LoRa § Packet formats](#format-dencodage-des-packets-lora)).
 
 ### 5. Gateway Deployment
 

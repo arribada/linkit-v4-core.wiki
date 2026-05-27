@@ -1,71 +1,102 @@
-# LinKit v4 Core - Firmware Documentation
+# LinKit v4 Core — Firmware Documentation
 
 LinKit v4 Core is a multi-sensor wildlife tracker firmware running on nRF52840 (Nordic Semiconductor). It supports Argos satellite communication (KIM/SMD modules) and LoRaWAN (RAK3172-SiP) for tracking birds and marine animals with configurable sensors, underwater detection, geofencing zones, and low-battery management.
 
+> **GUI configuration tool**: this firmware is compatible with the **Linkit Device Config Tool**, a graphical interface available at **<https://devices.arribada.org>**. Use it to provision credentials, push parameter templates, run DFU updates over BLE, and pull field logs.
+
 ## Features
 
-- **GNSS** - u-blox M10Q GPS with AssistNow Online/Offline, configurable dynamic models, HDOP/HACC filtering
+- **GNSS** — u-blox M10Q GPS with AssistNow Online/Offline, configurable dynamic models, HDOP/HACC filtering, deep-idle mode (GNP52) for ~10 µA continuous backup
 - Optional communication:
-  - **Argos Satellite TX/RX** - Pass prediction, legacy, duty cycle, and Doppler modes. Supports KIM2 (CLS) and SMD (Arribada, A+ protocol) modules
-  - **LoRaWAN** - RAK3172-SiP module (Semtech SX1262), OTAA/ABP, EU868 (+ other bands), Class A/B/C
-- Optional sensors:
-  - **Pressure Sensor** - LPS28DFW barometric pressure with altitude computation and configurable full scale (1260/4060 hPa)
-  - **Accelerometer** - BMA400 3-axis with wakeup detection, activity monitoring, configurable measurement range
-  - **Thermistor** - NTC temperature sensor with wakeup threshold
-  - **Underwater Detection** - Saltwater switch (analog with auto-calibration, 5-level detection), pressure-based, GNSS-based
-  - **Geofencing Zones** - Circular zone with out-of-zone detection and alternate Argos configuration
-  - **Camera** - Optional camera trigger on surfaced/accelerometer wakeup events
-- **Low Battery Management** - Configurable threshold with alternate GNSS/Argos parameters and critical shutdown
-- **Dive Mode** - Dive state machine with reed switch pause/resume
-- **Bird Mortality Detection** (RSPB) - Automatic mortality confidence from activity, temperature, and GPS stationarity
-- **Configurable Parameters for variety of usage** - Read/write via DTE commands over USB/BLE/UART
-- **Sensor Data Logging** - Per-sensor CSV-formatted flash logs with DUMPD retrieval
-- **Sensor Data in TX** - Configurable sensor data aggregation (oneshot/mean/median) appended to Argos/LoRa packets
+  - **Argos Satellite TX/RX** — pass prediction, legacy, duty cycle, Doppler, SURFACING_BURST modes. KIM2 (CLS) and SMD (Arribada, A+ protocol) modules
+  - **LoRaWAN** — RAK3172-SiP (Semtech SX1262), OTAA/ABP, EU868 (+ other bands), Class A/B/C
+- Optional sensors: pressure (LPS28DFW), accelerometer (BMA400), thermistor (NTC), ambient light (LTR-303), pH (OEM), sea-temp (RTD/TSYS01), CDT, camera trigger
+- **Underwater Detection** — Saltwater switch (SWS analog with auto-calibration, 5-level surface detection, 12 safety mechanisms)
+- **HAULED-Mode auto-detection** — comm-override when animal is hauled out / inactive
+- **Rolling rate limiter** — opt-in TX budget cap (RLP01–RLP03)
+- **Geofencing Zones** — circular zone with out-of-zone detection and alternate Argos config
+- **Low Battery Management** — alternate GNSS/Argos params + critical shutdown
+- **Dive Mode** — reed-switch pause/resume
+- **Bird Mortality Detection** (RSPB) — automatic confidence from activity + temperature + GPS stationarity
+- **Sealed-device hardening** — boot-fail counter + factory-reset cascade + 5 exception barriers + cooldown gates + virtual RTC
+- **Configurable Parameters** — read/write via DTE over USB/BLE/UART
+- **Sensor data logging** — per-sensor CSV flash logs (DUMPD retrieval)
+- **Sensor data in TX** — configurable aggregation (oneshot/mean/median) in Argos/LoRa packets
 
 ## Supported Boards
 
 | Board | Communication | Description |
-|-------|--------------|-------------|
+|---|---|---|
 | **LinkIt V4 KIM** | Argos (KIM2, UART) | Default Argos tracker with CLS module |
-| **LinkIt V4 SMD** | Argos (SMD, SPI) | Arribada SMD module with A+ protocol and security |
-| **LinkIt V4 LoRa** | LoRaWAN (RAK3172) | Terrestrial LPWAN for gateway-covered areas |
-| **RSPB Tracker** | Argos (SMD, SPI) | Bird tracker with TPL5111 duty cycle wakeup |
+| **LinkIt V4 SMD** | Argos (SMD, SPI or UART) | Arribada SMD with A+ protocol and security |
+| **LinkIt V4 LoRa** | LoRaWAN (RAK3172) | Terrestrial LPWAN |
+| **RSPB Tracker** | Argos (SMD, SPI) | Bird tracker with TPL5111 duty-cycle wakeup + mortality |
 
-See [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards) for detailed hardware specs, parameters, and configuration per board.
+See [Board Variants](05-‐-Boards.md) for hardware specs, parameters, and per-board configuration.
 
 ## Hardware
 
-- **MCU**: nRF52840 (ARM Cortex-M4F, 1MB Flash, 256KB RAM)
+- **MCU**: nRF52840 (ARM Cortex-M4F, 1 MB Flash, 256 KB RAM)
 - **SoftDevice**: S140 v7.2.0 (BLE 5.0)
 - **GPS**: u-blox M10Q (UART)
-- **Build System**: CMake + ARM GCC Toolchain
-- **Test Framework**: CppUTest
+- **Build**: CMake + ARM GCC 10.3
+- **Test**: CppUTest (host x86)
 
-## Wiki Structure
+## Wiki structure
 
 ### Getting started
-1. [User Guide](https://github.com/arribada/linkit-v4-core/wiki/01-%E2%80%90-User-Guide) - Activate, configure, and deploy your tracker
-2. [Developer Quick Start](https://github.com/arribada/linkit-v4-core/wiki/02-%E2%80%90-Developer-quick-start) - Build firmware from source
-3. [Building the Project](https://github.com/arribada/linkit-v4-core/wiki/03-%E2%80%90-Building) - CMake configuration and build options
-4. [Programming the Module](https://github.com/arribada/linkit-v4-core/wiki/04-%E2%80%90-Programming) - Flashing, debugging, DFU
 
-### Hardware & Architecture
-5. [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards) - Hardware specs and configuration per board
-6. [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands) - DTE protocol and commands
-7. [Firmware Architecture](https://github.com/arribada/linkit-v4-core/wiki/07-%E2%80%90-Architecture) - Code structure and design patterns
-8. [Development Guide](https://github.com/arribada/linkit-v4-core/wiki/08-%E2%80%90-Development-guide) - Adding parameters, services, sensors
+| # | Page |
+|---|---|
+| 01 | [User Guide](01-‐-User-Guide.md) — activate, configure, deploy |
+| 02 | [Developer quick start](02-‐-Developer-quick-start.md) — build from source |
+| 03 | [Building](03-‐-Building.md) — CMake options, **all compile-time flags**, per-board scripts, **CI workflows** |
+| 04 | [Programming](04-‐-Programming.md) — flashing, debugging, DFU |
 
-### Configuration & Behaviour
-9. [Parameters Definition](https://github.com/arribada/linkit-v4-core/wiki/09-%E2%80%90-Parameters-Definition) - All configurable parameters and their purpose
-10. [Satellite Message Format](https://github.com/arribada/linkit-v4-core/wiki/10-%E2%80%90-Satellite-Message-Format) - Argos & LoRa packet encoding, bit layouts, decoding
-11. [LinkIt UW Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) - Underwater mode + HAULED + cooldown gates
-12. [RSPB Bird Tracker](https://github.com/arribada/linkit-v4-core/wiki/12-%E2%80%90-RSPB-Mortality-Tracker) - TPL5111 duty cycling, battery modes, mortality detection
-13. [SWS Algorithm](https://github.com/arribada/linkit-v4-core/wiki/13-%E2%80%90-SWS-Algorithm) - SWS analog detection deep-dive + 12 safety mechanisms
-14. [Argos TX Modes](https://github.com/arribada/linkit-v4-core/wiki/14-%E2%80%90-Argos-TX-Modes) - All Argos modes + first-TX latency optims + decision guide
-15. [Test Checklist](https://github.com/arribada/linkit-v4-core/wiki/15-%E2%80%90-Test-Checklist) - Pre-deployment test checklist for all board variants
+### Hardware & architecture
 
-### Advanced topics — robustness & autofallback (added Plan 1, 2026-05)
-18. [Time-based Defenses & RTC Strategy](https://github.com/arribada/linkit-v4-core/wiki/18-%E2%80%90-Time-based-Defenses-and-RTC-Strategy) - **Virtual RTC, boot-fail counter, exception barriers, cooldown gates** — read first for any sealed-deployment debug
-19. [SMD Timing Optimizations & Autofallback](https://github.com/arribada/linkit-v4-core/wiki/19-%E2%80%90-SMD-Timing-Optimizations-and-Autofallback) - FAST vs SAFE, cold-reboot gotcha, runtime autofallback
-20. [Rate Limiter](https://github.com/arribada/linkit-v4-core/wiki/20-%E2%80%90-Rate-Limiter) - Rolling-window TX cap (RLP01–RLP03)
-21. [HAULED-Mode Auto-detection](https://github.com/arribada/linkit-v4-core/wiki/21-%E2%80%90-HAULED-Mode-Auto-detection) - Animal-stranded detection + comm overrides (HMP00–HMP13)
+| # | Page |
+|---|---|
+| 05 | **[Boards](05-‐-Boards.md)** — board hardware comparison + power-down |
+| 06 | [DTE commands](06-‐-DTE-commands.md) — protocol reference |
+| 07 | [Architecture](07-‐-Architecture.md) — code structure + design patterns + sealed-device hardening |
+| 08 | [Development Guide](08-‐-Development-Guide.md) — adding params, services, sensors |
+
+### Configuration & behavior
+
+| # | Page |
+|---|---|
+| 09 | [Parameters](09-‐-Parameters.md) — all configurable parameters |
+| 10 | **[GPS Guide](10-‐-GPS-Guide.md)** — aggressive config + AssistNow + deep-idle (GNP52) + RTC strategy |
+| 11 | **[Satellite Communication](11-‐-Satellite-Communication.md)** — KIM / SMD SPI / SMD UART specifics + all 6 Argos TX modes + first-TX optims + SMD timing autofallback + complete Argos message formats + decision guide |
+| 12 | **[LoRa Communication](12-‐-LoRa-Communication.md)** — RAK3172, ABP vs OTAA, EU868/DCS, DR trade-offs, ChirpStack/TTN, LoRa packet formats, differences vs Satellite |
+| 13 | **[Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md)** — SWS algorithm + cooldown + HAULED-mode |
+| 14 | [RSPB Mortality Tracker](14-‐-RSPB-Mortality-Tracker.md) — TPL5111 duty cycling, battery modes, mortality detection |
+
+> **Time-based defenses & sealed-deploy debug** — the page-18 content was distributed in 2026-05 across its primary owners: **RTC strategy** lives in [10 — GPS Guide § Part E](10-‐-GPS-Guide.md#part-e--rtc-strategy); **cooldown gates** in [13 — Underwater § Part D](13-‐-Underwater-and-Behavioral-Modes.md#part-d--surface-cycle-cooldown); **rolling rate limiter + spacing-guard** in [11 — Satellite Communication § E.4–E.5](11-‐-Satellite-Communication.md#e4-rolling-rate-limiter--applies-to-all-tx-rlp01rlp03); **boot-fail counter, exception barriers, POF, defense-layers summary, WDT** in [07 — Architecture § Sealed-device hardening](07-‐-Architecture.md#sealed-device-hardening).
+
+### SMD timing details
+
+The SMD FAST/SAFE timing tables, cold-reboot gotcha and autofallback design live inside [11 — Satellite Communication § Part D](11-‐-Satellite-Communication.md#part-d--smd-timing-fastsafe-autofallback-smd-only).
+
+### Off-tree references (under `.claude/`, kept outside the wiki)
+
+- `.claude/SMD-Timing-Optimizations-and-Autofallback.md` — extended SMD timing reference (state machine diagrams, full debug cheatsheet)
+- `.claude/sws_robustness_analysis.md` — full SWS failure-scenario catalogue
+- `.claude/sws_adaptive_water_down.md` — deferred adaptive-water-DOWN feature
+- `.claude/time-based-defenses-architecture.md` — RTC architecture deep-dive
+- `.claude/review-robustesse-deploy.md` — pre-deploy robustness audit
+
+### Recent reorganization (2026-05)
+
+The wiki was consolidated to reduce page count:
+- New ordering: GPS (10) → Satellite (11) → LoRa (12) → Underwater (13) → RSPB (14)
+- Pages 10 + 14 → merged into **Satellite Communication** (KIM / SMD SPI / SMD UART)
+- Pages 11 + 13 + 21 → merged into **Underwater & Behavioral Modes**
+- Pages 16 + 22 → merged into **GPS Guide**
+- Page 18 (Time-based Defenses) — **distributed** across owners: RTC → GPS Guide; cooldown → Underwater; rate limiter + spacing-guard → Satellite; boot-fail counter + exception barriers + POF + defense layers summary → Architecture
+- Page 20 (Rate Limiter) → folded into Satellite Communication
+- Page 17 (CI Workflows) → condensed into page 03 (Building)
+- Page 15 (Test Checklist) → removed
+- Page 19 (SMD Timing) → moved to `.claude/` (off-tree, summary in Satellite page)
+- LoRa Tracker Configuration → renamed to **LoRa Communication** and moved to slot 12

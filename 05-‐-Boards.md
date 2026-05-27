@@ -168,7 +168,7 @@ Uses the Arribada SMD module for Argos communication via SPI with the modern A+ 
 The SMD module does not embed CRC for LDA2 frames — the firmware computes a CRC8
 over bits 0..183 of every 24-byte LDA2 packet (long, sensor, fastloc, RSPB long,
 CloudLocate MEAS20) and stores it at byte 23. See
-[Satellite Message Format](10-‐-Satellite-Message-Format.md#error-correction--crc).
+[Satellite Communication § Error correction & CRC](11-‐-Satellite-Communication.md#f2-error-correction--crc).
 
 ## SMD Protocol (A+)
 
@@ -181,7 +181,7 @@ The SMD module uses a framed protocol with:
 
 ## SMD Credentials
 
-Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via `PARMW` or `SMDCD`, and automatically pushed to the SMD hardware at the next power-on via the **dirty flag mechanism**: credentials are written once at first boot (`m_credentials_dirty` flag set on init), then cleared after write. The flag is re-set whenever `ARGOS_HEXID`, `ARGOS_SECKEY`, or `ARGOS_RADIOCONF` are changed via DTE. This avoids redundant flash writes on every TX cycle.
+Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via individual `PARMW` calls on each ID/key/RCONF param, and automatically pushed to the SMD hardware at the next power-on via the **dirty flag mechanism**: credentials are written once at first boot (`m_credentials_dirty` flag set on init), then cleared after write. The flag is re-set whenever `ARGOS_HEXID`, `ARGOS_SECKEY`, or `ARGOS_RADIOCONF` are changed via DTE. This avoids redundant flash writes on every TX cycle. To verify what is actually programmed on the SMD hardware (or force a re-write if it differs from the config store), use **[SATVF](06-‐-DTE-commands.md#satvf----communications-credentials-verify)**.
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
@@ -199,8 +199,17 @@ Before the SMD module can transmit, credentials must be configured. Credentials 
 | ARGOS_RADIOCONF_VLDA4 | ARP53 | (factory) | RCONF for VLDA4 modulation (3 bytes) |
 
 ```bash
- Via pylinkit
-pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smdseckey <key> --smdradioconf <conf>
+ Via pylinkit — write each credential individually via PARMW (the legacy
+ `--smdcd` flag was removed when SMDCD was replaced by SATVF in firmware
+ commit 32ab70f0). Re-write triggers the dirty flag and pushes to the SMD
+ at next power-on.
+pylinkit --device xx:xx:xx:xx:xx:xx \
+    --parmw IDP12=<id> \
+    --parmw IDT06=<addr> \
+    --parmw IDP13=<seckey> \
+    --parmw IDP14=<radioconf>
+# Then verify what was actually programmed on the SMD:
+pylinkit --device xx:xx:xx:xx:xx:xx --satvf
 ```
 
 ## SMD-Specific DTE Commands
@@ -212,7 +221,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smds
 | PASPW | Write pass prediction (AOP) data |
 | SMDDFU | SMD module firmware update (DFU over SPI). After DFU, a 3s LED feedback is shown (green=success, red=failure) via `led_handle::dispatch`, then LED restores to BLE connected state (blue). |
 | SMDTST | SMD SPI connectivity test |
-| SMDCD | Write SMD credentials to config store (auto-written to hardware at next TX) |
+| SATVF | **Replaces SMDCD** (removed in commit 32ab70f0). Verifies what's programmed on the SMD vs the config store; optional `force=1` triggers a re-write if mismatch. See [06 DTE commands § SATVF](06-‐-DTE-commands.md#satvf----communications-credentials-verify). |
 
 ## SMD vs KIM
 
@@ -223,7 +232,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --smdcd --smdid <id> --smdaddr <addr> --smds
 | Long packet size | 24 bytes | 31 bytes |
 | Security | Built-in KMAC | None |
 | DFU support | Yes (SMDDFU) | No |
-| Credentials | Required (SMDCD) | Not required |
+| Credentials | Required (PARMW on IDP12/IDT06/IDP13/IDP14 + SATVF verify) | Not required |
 
 ## Bootloader
 
@@ -245,9 +254,11 @@ PARMW,UNP10,0          # Detection source = SWS
 PARMW,AXP01,1          # Accelerometer enabled
 
  Set SMD credentials
+PARMW,IDP12,<dec_id>
+PARMW,IDT06,<hex_id>
 PARMW,IDP13,<security_key>
 PARMW,IDP14,<radio_config>
-SMDCD
+SATVF,1                # verify + force re-write to SMD hardware if mismatch
 ```
 
 ---
@@ -499,11 +510,11 @@ LS17500_2P chemistry support (`BATTERY_CHEMISTRY=BATT_CHEM_LS17500_2P`) ships at
 When activated, the M10Q is powered, parked in `UBX-RXM-PMREQ backup` (~15 µA), and the rail stays up for `GNSS_BCKP_CHARGE_DUR` to allow the charging RC network to top up the cell. Required for long-duration deployments where BBR / RTC / almanac must survive across multi-day power-down windows.
 
 ### Sealed-device recovery
-Boot-fail counter + 5 exception barriers + smart WDT kicks. See [07 — Architecture § Sealed-Device Recovery](07-‐-Architecture.md) and [18 — Time-based Defenses](18-‐-Time-based-Defenses-and-RTC-Strategy.md).
+Boot-fail counter + 5 exception barriers + smart WDT kicks. See [07 — Architecture § Sealed-device hardening](07-‐-Architecture.md#sealed-device-hardening).
 
 ### SMD module specifics
 SMD-based boards (LinkIt V4 SMD, RSPB) additionally benefit from:
-- FAST/SAFE timing autofallback ([19 — SMD Timing Optimizations](19-‐-SMD-Timing-Optimizations-and-Autofallback.md))
+- FAST/SAFE timing autofallback ([11 — Satellite Communication § Part D](11-‐-Satellite-Communication.md#part-d--smd-timing-fastsafe-autofallback-smd-only))
 - Cold-reboot STM32WL on every soft reset (eliminates the "looks like a regression but isn't" pattern)
 - SMP00 / SMP01 read-only DTE diagnostics for field engineers
 

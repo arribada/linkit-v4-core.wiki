@@ -27,7 +27,7 @@ These parameters identify the device and its Argos credentials.
 | IDP12 | ARGOS_DECID | UINT | 0 | **Argos decimal platform ID.** Assigned by CLS when registering the device on the Argos system. Must match the Argos account. Without a valid ID, transmitted messages will not be processed by the Argos ground segment. |
 | IDT06 | ARGOS_HEXID | HEX | 0 | **Argos hexadecimal platform ID.** The hex representation of the Argos ID, embedded in every transmitted packet header. Set automatically when writing ARGOS_DECID on SMD builds. |
 | IDP11 | PROFILE_NAME | TEXT | "FACTORY" | **Human-readable deployment profile name.** Used to identify which configuration is loaded on the device (e.g., "RSPB_MORTALITY_V1", "TURTLE_UW_V2"). No functional effect, purely organizational. Max 128 characters. |
-| IDP13 | ARGOS_SECKEY | TEXT | "" | **A+ security key** (SMD builds only). 128-bit AES key used for KMAC authentication in A+ protocol. Set via `PARMW` or `SMDCD`; auto-written to SMD hardware at next boot. Triggers KMAC profile reload. |
+| IDP13 | ARGOS_SECKEY | TEXT | "" | **A+ security key** (SMD builds only). 128-bit AES key used for KMAC authentication in A+ protocol. Set via `PARMW`; auto-written to SMD hardware at next boot (dirty-flag mechanism). Triggers KMAC profile reload. To verify what's actually programmed in the SMD or force a re-write, use [SATVF](06-‐-DTE-commands.md#satvf----communications-credentials-verify). |
 | IDP14 | ARGOS_RADIOCONF | TEXT | "" | **Master radio configuration.** TX power and frequency calibration data. Used when adaptive modulation is OFF. When adaptive modulation is ON, per-modulation RCONFs (ARP51/52/53) are used instead and this value is **not written** to the SMD at boot. |
 
 **Read-only identity:**
@@ -55,7 +55,7 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
-| ARP05 | TR_NOM | 30-1200s | 30 | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
+| ARP05 | TR_NOM | 30-1200s | **60** | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
 | ARP19 | NTRY_PER_MESSAGE | 0-86400 | 0 (SB: 6) | **TX repetitions per message.** Number of times each message is repeated on-air within a single TX slot. Higher = better chance of satellite reception but more power. 0 means transmit once. Typical: 3-6 for field deployments. |
 | ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** Written to SMD via SPI at every boot (RAM-only register, not persisted in flash). Automatically skipped (set to 0) on the first TX after surfacing from underwater. 5s is safe for most conditions. |
 | ARP30 | ARGOS_TIME_SYNC_BURST_EN | BOOL | true | **Time-synchronized burst mode.** When enabled, the device aligns TX to Argos time slots for better satellite detection probability. Should be enabled for production deployments. |
@@ -202,9 +202,11 @@ To compute the value: **add the decimal values** of each constellation you want 
 | GNP45 | GNSS_FASTLOC_MODE | UINT (0-2) | 0 | **Fastloc mode.** `0`=OFF (no fallback), `1`=DEGRADED_PVT (send degraded GPS fix — ex-fastloc), `2`=CLOUDLOCATE (send raw GNSS measurement snapshot for cloud positioning). See [Satellite Message Format](10-%E2%80%90-Satellite-Message-Format). **Rétrocompatible:** ancien `false`=0, `true`=1. |
 | GNP46 | GNSS_CLOUDLOCATE_FORMAT | UINT (0-2) | 0 | **CloudLocate measurement format** (only when GNP45=2). `0`=MEASC12 (12B, needs position hint, compatible with sensor messages), `1`=MEAS20 (20B, autonomous, LDA2 only on Argos), `2`=MEAS50 (50B, LoRa only). MEAS50 on Argos board automatically falls back to MEAS20. |
 | GNP51 | GNSS_CLOUDLOCATE_ALWAYS | BOOL | false | **CloudLocate at every surface (override).** Default behavior captures raw measurements only on the FIRST surface acquisition of a session (cold-start path), then powers off as soon as a real fix arrives on subsequent warm surfaces — battery-friendly but no fallback if warm fix fails. When `true`, raw-meas is captured at EVERY SURFACING_BURST surface, regardless of whether a real fix is obtained, giving the cloud a position fallback even when warm-GPS misses the 30 s timeout. Trade-off: GPS stays on the full cold_acq_timeout each surface (~30 s with fresh ANO). Useful for short-surface species (turtles surfacing < 30 s). Requires `GNP45=2` and `ARGOS_MODE=SURFACING_BURST`. |
-| GNP47 | GNSS_BCKP_CHARGE_INT | UINT (0-86400 s) | 0 | **V_BCKP coin-cell charge mode — period.** Time in seconds between automatic charge sessions. `0` = scheduler disabled. When non-zero, the GPS service energises the GNSS rail every N seconds and parks the M10 in `UBX-RXM-PMREQ` backup mode (~15 µA) so the on-board V_BCKP charging circuit can top up the rechargeable coin cell / supercap. Used to preserve BBR/RTC/almanac across long-duration deployments. Typical value: 6h–24h (`21600`–`86400`). |
-| GNP48 | GNSS_BCKP_CHARGE_DUR | UINT (60-3600 s) | 300 | **V_BCKP coin-cell charge mode — duration.** Length of each scheduled charge session, in seconds. The M10 stays in backup sleep for this duration, then the rail is powered off. Must be long enough to allow the charging RC network to top up the cell — depends on the hardware design (typically 5–15 min). |
-| GNP49 | GNSS_BCKP_CHARGE_UW_ONLY | BOOL | false | **V_BCKP charge — underwater-only.** When `true`, a periodic tick fires only while the saltwater switch reports the device is submerged, and an in-progress charge session is **aborted immediately** if the device surfaces (so the normal `GNSS_TRIGGER_ON_SURFACED` cold-start flow can take over without delay). Recommended `true` for dive-mode trackers — no point charging the cell while the GPS could be acquiring a real fix. |
+| ~~GNP47~~ | ~~GNSS_BCKP_CHARGE_INT~~ | ~~UINT~~ | — | **DEPRECATED 2026-05** — slot `_RESERVED_223`. Replaced by `GNP52 GNSS_DEEP_IDLE_AFTER_OFF_S`. DTE `PARMR/PARMW` on the old key returns `PARAM_KEY_NOT_FOUND`. Existing flash values are inert (slot reserved for flash-layout compat). |
+| ~~GNP48~~ | ~~GNSS_BCKP_CHARGE_DUR~~ | ~~UINT~~ | — | **DEPRECATED 2026-05** — slot `_RESERVED_224`. Replaced by `GNP52 GNSS_DEEP_IDLE_AFTER_OFF_S`. |
+| ~~GNP49~~ | ~~GNSS_BCKP_CHARGE_UW_ONLY~~ | ~~BOOL~~ | — | **DEPRECATED 2026-05** — slot `_RESERVED_225`. Recharging is now scoped per-session via `GNP52 GNSS_DEEP_IDLE_AFTER_OFF_S`, not gated on UW state. |
+| GNP52 | GNSS_DEEP_IDLE_AFTER_OFF_S | UINT (0-4294967295 s) | 0 | **GNSS deep-idle window after end-of-session.** When non-zero, at the end of each GPS session the rail stays powered for this many seconds with the M10Q in `UBX-RXM-PMREQ` backup (~10-12 µA, wakes via EXTINT pulse). V_BCKP coin cell charges naturally during that window. Replaces the deprecated periodic backup-charge scheduler. Sentinels: `0` = disabled (immediate poweroff — default, current behavior); `0xFFFFFFFF` (4294967295) = never poweroff (rail always on, M10Q always in deep-idle — maximum battery economy for sealed 1-year deploys). Recommended per use-case: tortue short-surface `300` (5 min), bench validation `60`, max-battery sealed `4294967295`. See [10 — GPS Guide § Part D](10-‐-GPS-Guide.md#part-d--gnss-deep-idle-gnp52). |
+| GNP53 | GNSS_CLOUDLOCATE_ONLY | BOOL | false | **CloudLocate-only mode.** When `true` AND `GNP45=2` (CLOUDLOCATE), the GPS session terminates immediately on first raw measurement (`GPSEventCloudLocateReady`) — no waiting for full PVT or `GNSS_ACQ_TIMEOUT`. Drops typical session 30-120 s → 5-15 s. Trade-off: no local lat/lon (position resolved cloud-side from raw uploaded via Argos). LED double-blinks CYAN at capture moment (`LEDGNSSCloudLocateReady`). Off by default. |
 
 ### Fastloc Algorithm
 
@@ -244,7 +246,7 @@ When `GNP45=2` (CLOUDLOCATE), the M10 receiver captures raw GNSS measurement sna
 
 # Underwater Detection
 
-These parameters control how the device detects whether the animal is submerged. When underwater, GNSS and Argos TX are suspended to save power (satellite communication is impossible underwater). See [Behavior - Underwater Mode](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) for the full algorithm description.
+These parameters control how the device detects whether the animal is submerged. When underwater, GNSS and Argos TX are suspended to save power (satellite communication is impossible underwater). See [13 — Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md) for the full algorithm description.
 
 ## Core Settings
 
@@ -269,7 +271,7 @@ These parameters control how the device detects whether the animal is submerged.
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
 | UNP24 | UW_MAX_DIVE_TIME | 7200s (2h) | **Escalating dive timeout.** First 2 timeouts recalibrate water baseline and reset timer. 3rd timeout (3 × value = 6h default) forces surface + 30s lockout to give GPS/Argos a TX window. Counter resets on any real surface detection. **⚠ 0 = disabled — removes the last safety net against biofouling.** |
-| UNP25 | UW_MIN_SURFACE_TIME | 2s | **Surface lockout after detection.** After detecting surface (via L1-L5 or threshold), ignore underwater readings for this duration. Prevents oscillation from wet electrode at surface. |
+| UNP25 | UW_MIN_SURFACE_TIME | **5s** | **Surface lockout after detection.** After detecting surface (via L1-L5 or threshold), ignore underwater readings for this duration. Prevents oscillation from wet electrode at surface. Range: 0-300 s. |
 | UNP11 | UNDERWATER_DETECT_THRESH | 1.1 | **Pressure sensor logging threshold.** Used by PressureSensorService to trigger logging on depth transitions. |
 
 ## SWS Analog Calibration
@@ -503,7 +505,14 @@ Requires `ENABLE_MORTALITY_SENSOR` at build time (auto-enabled on RSPB). Combine
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| DBP01 | DEBUG_OUTPUT_MODE | USB_CDC (1) | **Debug log output interface.** **UART (0)**: Debug output on the J3 UART connector at 460800 baud. Default for RSPB (no USB). Requires a USB-to-UART adapter. **USB_CDC (1)**: Debug output on the USB connector as a virtual serial port. Default for LinkIt V4 (KIM, SMD, LoRa). Connect at 115200 baud 8N1. **BLE_NUS (2)**: Debug output over Bluetooth (Nordic UART Service). Available on all boards. Use nRF Connect app or `pylinkit --log`. **NONE (3)**: No debug output — **recommended for field deployment**. UART/USB/BLE debug init is skipped entirely (`console_log = nullptr`), reducing idle power from ~1.9mA to ~10µA. `system.log` flash filesystem logging is unaffected and can be retrieved via BLE in configuration mode. |
+| DBP01 | DEBUG_OUTPUT_MODE | depends on build | **Debug log output interface.** Default depends on the build type — see below. **UART (0)**: Debug output on the J3 UART connector at 460800 baud. Default for RSPB Debug builds (no USB). Requires a USB-to-UART adapter. **USB_CDC (1)**: Debug output on the USB connector as a virtual serial port. Default for LinkIt V4 Debug builds (KIM, SMD, LoRa). Connect at 115200 baud 8N1. **BLE_NUS (2)**: Debug output over Bluetooth (Nordic UART Service). Available on all boards. Use nRF Connect app or `pylinkit --log`. **NONE (3)**: No debug output — **default for Release builds** (`CMAKE_BUILD_TYPE=Release` defines `NDEBUG`). UART/USB/BLE debug init is skipped entirely (`console_log = nullptr`), reducing idle power from ~1.9mA to ~10µA. `system.log` flash filesystem logging is unaffected and can be retrieved via BLE in configuration mode. |
+
+> **Default value depends on build flavor** (see `ports/nrf52840/main.cpp`):
+> - `NDEBUG` defined (CMAKE_BUILD_TYPE=Release) → **NONE (3)** on every board. Field default.
+> - Debug build on RSPB → **UART (0)**
+> - Debug build on LinkIt V4 (KIM/SMD/LoRa) → **USB_CDC (1)**
+>
+> The compile-time default can be overridden at runtime via `PARMW,DBP01,<mode>`. The override persists in flash. See [Building § Release build behaviour](03-‐-Building.md#release-build-behaviour--debug-output-is-off-by-default).
 
 ---
 
@@ -607,7 +616,7 @@ These parameters are only available on `LORA_RAK3172=ON` builds (LinkIt V4 LoRa)
 | LRP07 | LORA_NJM | 1 (OTAA) | **Network join mode.** 0 = ABP (pre-provisioned keys), 1 = OTAA (over-the-air activation). OTAA is recommended for most deployments. |
 | LRP08 | LORA_BAND | 4 (EU868) | **Frequency band.** 0=EU433, 1=CN470, 2=RU864, 3=IN865, 4=EU868, 5=US915, 6=AU915, 7=KR920, 8=AS923-1, 9=AS923-2, 10=AS923-3, 11=AS923-4. Must match your regional regulations. |
 | LRP09 | LORA_CLASS | 0 (A) | **LoRaWAN class.** 0=A (uplink-initiated, lowest power), 1=B (beacon-synchronized), 2=C (continuous RX). Class A is recommended for battery-operated wildlife trackers. |
-| LRP10 | LORA_DR | 3 (SF9) | **Data rate.** 0=SF12 (longest range, lowest throughput), 5=SF7 (shortest range, highest throughput). DR3 (SF9) is a good compromise for wildlife tracking payloads. **Auto-bumped at boot** to the minimum DR that fits the active packet config — e.g. if CloudLocate MEAS50 (`GNP45=2`, `GNP46=2`) is enabled and `LORA_DR=0`, the driver forces DR≥3 and logs a WARN. See [Satellite Message Format § 2.6](10-‐-Satellite-Message-Format#26---lora-data-rate-vs-packet-size). |
+| LRP10 | LORA_DR | 3 (SF9) | **Data rate.** 0=SF12 (longest range, lowest throughput), 5=SF7 (shortest range, highest throughput). DR3 (SF9) is a good compromise for wildlife tracking payloads. **Auto-bumped at boot** to the minimum DR that fits the active packet config — e.g. if CloudLocate MEAS50 (`GNP45=2`, `GNP46=2`) is enabled and `LORA_DR=0`, the driver forces DR≥3 and logs a WARN. See [12 — LoRa § DR Trade-offs](12-‐-LoRa-Communication.md#dr-trade-offs-for-turtle-deployments). |
 | LRP11 | LORA_ADR | false | **Adaptive data rate.** Let the network server optimize the data rate based on signal quality. Useful in fixed deployments, less predictable for mobile wildlife trackers. |
 | LRP12 | LORA_TXP | 0 | **TX power index.** 0 = maximum power (14 dBm for EU868). Higher index = lower power. |
 | LRP13 | LORA_CFM | false | **Confirmed uplinks.** Request server acknowledgment for each message. Increases reliability but uses more airtime and battery (downlink RX windows). |
@@ -628,7 +637,7 @@ in `.noinit` RAM with CRC16: survives soft reset, resets on real power cut.
 |-----|------|---------|-------------|
 | RLP01 | RATE_LIMIT_EN | false | Master enable. |
 | RLP02 | RATE_LIMIT_WINDOW_S | 3600 | Sliding window size in seconds. |
-| RLP03 | RATE_LIMIT_MAX_TX | 10 | Max TX inside the window. Bounded 0..32 (ring buffer cap). 0 disables the cap. |
+| RLP03 | RATE_LIMIT_MAX_TX | 10 | Max TX inside the window. Bounded **0..128** (ring buffer cap, bumped 32 → 128 in `143aedc9` for multi-day rolling windows). 0 disables the cap. Noinit footprint grew 256 → 1024 bytes. |
 
 When the cap is hit, the scheduler reschedules the next TX to the moment the
 oldest in-window entry rolls out (`oldest + WINDOW_S`).
@@ -653,7 +662,7 @@ substituting battery-saving params.
 | HMP00 | HAULED_DETECT_EN | false | Master enable. |
 | HMP01 | HAULED_IDLE_THRESHOLD_H | 24 | Hours dry before declaring HAULED. |
 | HMP02 | HAULED_RETURN_EVENTS | 3 | Consecutive dives to return AT_SEA. |
-| HMP10 | HAULED_ARGOS_MODE | LEGACY | Override `ARGOS_MODE` while hauled (uses same encoding as `ARP01`). |
+| HMP10 | HAULED_ARGOS_MODE | LEGACY | Override `ARGOS_MODE` while hauled (uses same encoding as `ARP01`). **Restricted in `49687eec`** to `{LEGACY, DUTY_CYCLE, DOPPLER, PASS_PRED}` — SURFACING_BURST is silently auto-promoted to LEGACY at config read for legacy persisted configs; DTE PARMW rejects value 5. |
 | HMP11 | HAULED_TR_NOM | 7200 | Override `TR_NOM` (TX interval, seconds) while hauled. |
 | HMP12 | HAULED_GNSS_EN | false | Override `GNSS_EN` while hauled. |
 | HMP13 | HAULED_GNSS_STRAT | 1 (REUSE_LAST) | GNSS strategy (`BaseGnssStrategy`): 0=FRESH (acquire new fix), 1=REUSE_LAST (use cached fix up to `GNP50` age), 2=OFF (Doppler-only). When OFF, `HMP12` is ignored. |
@@ -672,7 +681,7 @@ Internal SMD module state, exposed read-only for field-debug. Both are persisted
 
 | Key | Name | Encoding | Default | Description |
 |-----|------|----------|---------|-------------|
-| SMP00 | SMD_DEGRADED_MODE | UINT (0-1) | 0 | **SMD autofallback state flag.** `0` = FAST timings active (default). `1` = SAFE timings active — `SmdSat::degraded_mode_engage()` flipped this after 3 consecutive errors (cf [SMD Timing Optimizations](19-‐-SMD-Timing-Optimizations-and-Autofallback.md)). When `1`, every SMD operation uses the v4.1.4 SAFE delay constants until the retest window elapses. Persists in flash to survive WDT reset. Read-only via DTE — autofallback machinery is the only writer. |
+| SMP00 | SMD_DEGRADED_MODE | UINT (0-1) | 0 | **SMD autofallback state flag.** `0` = FAST timings active (default). `1` = SAFE timings active — `SmdSat::degraded_mode_engage()` flipped this after 3 consecutive errors (cf [11 — Satellite Communication § Part D](11-‐-Satellite-Communication.md#part-d--smd-timing-fastsafe-autofallback-smd-only)). When `1`, every SMD operation uses the v4.1.4 SAFE delay constants until the retest window elapses. Persists in flash to survive WDT reset. **Writable since `29af5362`**: `PARMW SMP00=0` accepted (operator clear path — manual SAFE-mode exit); `PARMW SMP00=1` rejected (manual SAFE engagement remains under exclusive autofallback control). Lazy sync of the runtime flag from the persisted param at the top of `send()` — `SMP00=0` takes effect on next TX without reboot. |
 | SMP01 | ARGOS_CACHED_MODULATION | UINT (0-2) | 0 | **Cached Argos modulation enum** mirroring `SmdArgosModulation`. `0` = LDA2 (default), `1` = LDK, `2` = VLDA4. Set by SmdSat after the credentials-dirty path writes the master RCONF and reads it back via `read_radio_conf()`. Read-only via DTE — `switch_modulation()` and `write_credentials_from_config()` are the writers. Lets field engineers verify the device boots with the expected modulation without having to attach a logic analyser. |
 
 ---

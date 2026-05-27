@@ -37,6 +37,134 @@
 - **Static Registry**: SensorManager, LoggerManager, CalibratableManager, ServiceManager
 - **Variant-based Configuration**: BaseType = std::variant<...> for type-safe parameter storage
 - **Event-driven Services**: ServiceEvent for inter-service communication
+- **Bounded recovery > clever optimization** (sealed-device mindset): boot-fail counter with factory-reset cascade, exception barriers around every destructive step, virtual RTC fallback, cooldown gates kill latent tasks before reaching the hardware. See [Sealed-device hardening](#sealed-device-hardening) below for the full defense layer summary.
+
+# Sealed-device hardening
+
+LinkIt v4 deployments target sealed wildlife trackers running months to years without operator access. Every robustness defense is bounded — fail loudly into a known-safe state rather than try to keep going. This section catalogues the defenses; the per-subsystem details live next to their primary owner (RTC in [10 — GPS Guide § E](10-‐-GPS-Guide.md#part-e--rtc-strategy); cooldown in [13 — Underwater § D](13-‐-Underwater-and-Behavioral-Modes.md#part-d--surface-cycle-cooldown); rate limiter in [11 — Satellite Communication § E.4](11-‐-Satellite-Communication.md#e4-rolling-rate-limiter--applies-to-all-tx-rlp01rlp03); SMD autofallback in [11 § Part D](11-‐-Satellite-Communication.md#part-d--smd-timing-fastsafe-autofallback-smd-only)).
+
+## Boot-fail counter + factory-reset cascade
+
+> **Added in**: commit `ee81573a`. Located at [`core/sm/gentracker.cpp`](../../core/sm/gentracker.cpp).
+
+A struct `s_bootfail_noinit` lives in `.noinit` RAM (survives reset, lost on power-off):
+
+```cpp
+struct BootFailNoinit {
+    uint16_t consecutive_failures;   // bumped at each BootState::entry
+    uint8_t  factory_reset_attempted; // 1 = already tried
+    uint8_t  _pad;
+    uint16_t crc;                     // CRC16 over the above
+};
+```
+
+Bumped at every `BootState::entry()`. Cleared on successful entry to `OperationalState`.
+
+| consecutive_failures | Action |
+|---|---|
+| 1–2 | Normal boot, ErrorState → soft reset retry |
+| **3** | Trigger `configuration_store->factory_reset()`, set `factory_reset_attempted=1`, then soft reset. Factory reset preserves `DECID/HEXID/calibration`. |
+| 4 | Counter resumed; if Operational reached → reset to 0 (added commit `dbcca4fe`) |
+| **5** | Fall through to `OffState` (permanent off, magnet wake required) |
+
+In **CPPUTEST** builds, the cascade is disabled and the counter is reset at `BootState::entry()` under `#ifdef CPPUTEST` to prevent contamination between tests.
+
+The cascade addresses the **BAD_FILESYSTEM brick** identified by the FSM review: previously, multiple firmware paths could put the device in `OffState` (which goes to System OFF with reed-magnet as the only wake source) without operator intervention, permanently bricking a sealed unit.
+
+## 5 exception barriers
+
+Added across `gentracker.cpp` and `service.cpp` (commit `ee81573a`, robustness pass 2). Each barrier prevents a single subsystem panic from cascading into a permanent freeze.
+
+| # | Location | Catches | Effect |
+|---|---|---|---|
+| **B2** | `main.cpp` top-level | `std::exception`, `...` (added to existing `ErrorCode`) | `std::bad_alloc`, `bad_function_call`, etc. now post a generic ErrorEvent. Without these, `std::terminate → abort()` would hang in `fputc` until 15-min WDT cycle. |
+| **B3** | `OperationalState::exit()` | every destructive step independently | A teardown exception during a reed-magnet gesture would have escaped to main → ErrorState → OffState, bricking the device on a glitchy peripheral. Steps: `save_params`, LED dispatch, `ServiceManager::stopall`, BLE stop, battery_monitor unsubscribe. |
+| **B4** | `apply_file_update()` (`gentracker.cpp:642`) | OTA-apply exceptions | CRC mismatch mid-stream or SMD DFU SPI error previously escaped → ErrorState → OffState. Now stays in Configuration, ready for OTA retry. |
+| **GenTracker** | `periodic_config_flush()` | `save_params()` exceptions | LFS unwritable or RAM transient doesn't terminate the periodic-flush task. |
+| **ServiceManager** | `stopall()` | per-service try/catch + WDT kick between each | A single service throwing during teardown doesn't leak past the stopall loop, and the WDT kick prevents the cumulative stopall budget from exhausting the 15 min WDT. |
+
+The boot-fail counter is the last-resort recovery if these barriers fail to contain the issue.
+
+## POF handler hardening
+
+Power-fail-warning handler (`nrf_pmu.cpp`, commit `12fdd581`) was previously calling `configuration_store->save_params()` after the cooldown noinit save and the RAM-only RTC update. That triggers an LFS journal write of ~100 ms while the device has only supercap energy left.
+
+POFCON V27 fires at 2.7 V on Vbatt; if the brown-out was caused by deep discharge (supercap drained), the write is truncated and can corrupt the params block. LFS itself is journaling so the filesystem doesn't brick, but a half-written params record can be rejected on next boot and lose all 30 minutes of param updates that the periodic flush already covers cleanly.
+
+**Current policy in the POF handler**:
+- `ServiceManager::save_cooldown_state()` — noinit RAM, atomic, ~µs (**kept**)
+- `write_param(LAST_KNOWN_RTC, now)` — RAM-only mutation, no flash (**kept**)
+- `save_params()` — **REMOVED**
+
+Durable persistence still happens via the 30-min periodic flush (`CONFIG_FLUSH_INTERVAL_MS`) and the clean-shutdown `save_params()` in `PMU::powerdown()`. Trade-off accepted: on POF we may lose up to 30 min of RTC drift / TX counter, but never corrupt all 227 params.
+
+**Power-off device while GPS is running** (commit `927d0837`): the factory-reset / shutdown paths now correctly power off the GPS rail before sending the SoC into System OFF. Previously, a power-off while GPS was actively acquiring left the GPS rail energized, draining the battery for hours.
+
+## PreOp reed-stuck escape
+
+`PREOP_STUCK_REED_MAX_MS=20 s`: a manufacturing magnet residue or hardware short would leave `m_confirmation_pending != NONE` forever, with no RELEASE event arriving to start the 2-s confirmation timeout. The previous code returned without rescheduling, wedging the device in PreOp forever at full active current (~5–20 mA) — the only HW fault that doesn't self-degrade to near-zero current.
+
+Now the transit task re-arms itself and, after `PREOP_STUCK_REED_MAX_MS`, forces transit to Operational regardless of the pending confirmation.
+
+## Watchdog and long-op kicks
+
+| Defense | Failure handled | Recovery time |
+|---|---|---|
+| `start_watchdog` (15 min) | Genuine CPU hang | Hard reset after 15 min |
+| WDT kicks in long ops | Long flash op exhausts WDT | Refreshed budget |
+| `static_assert(sizeof(time_t) >= 8)` at file scope (`service.cpp`) | 32-bit `time_t` silently wrapping January 2038 | Build-time guarantee |
+
+`GenTracker::kick_watchdog()` posts to the scheduler at high priority every ~13.5 min (90 % of WDT period). `BootState` mount/format and `ServiceManager::stopall` issue per-service WDT kicks for known-long operations.
+
+## Defense layers summary (catalog)
+
+| Defense | Failure handled | Owner / location | Recovery time |
+|---|---|---|---|
+| **CRC16 on noinit structs** | Single-bit flip in RAM | All `_noinit` structs (cooldown, rate-limiter, hauled-mode, bootfail) | Immediate (struct zeroed on mismatch) |
+| **Virtual RTC fallback** | Cold boot without GNSS | [`10 § E.3`](10-‐-GPS-Guide.md#e3-virtual-rtc-fallback) (`main.cpp` boot path) | Immediate (rtc=1) |
+| **M1a periodic RTC save** | WDT reset losing virtual time | [`10 § E.4`](10-‐-GPS-Guide.md#e4-periodic-save-m1a) (every 30 min) | At most 30 min lost |
+| **LAST_KNOWN_RTC restore validation** | Flash corruption (POF mid-write) | [`10 § E.2`](10-‐-GPS-Guide.md#e2-restore-validation-boot-path) (range check) | Fallback to virtual RTC |
+| **K + L RTC-sync hooks** | Virtual → real epoch jump | [`10 § E.7`](10-‐-GPS-Guide.md#e7-virtual--real-rtc-sync-k--l-hooks) (`m10qasync.cpp::on_fix`) | Immediate |
+| **ANO staleness math guard** | Virtual-RTC stamp vs real-RTC last save | [`10 § E.8`](10-‐-GPS-Guide.md#e8-ano-staleness-math-guard-m2) | Immediate |
+| **POF handler doesn't save_params()** | Brown-out mid-flush corrupting LFS | This page (`nrf_pmu.cpp`, commit `12fdd581`) | Prevents corruption |
+| **Power-off cuts GPS rail** | Power-off while GPS still running | This page (`nrf_pmu.cpp`, commit `927d0837`) | Prevents stuck-rail drain |
+| **Boot-fail counter** | Any boot path freezes | This page (`gentracker.cpp::BootState`) | 1 boot/reset, factory_reset @ 3, OffState @ 5 |
+| **5 exception barriers** | Single subsystem throws | This page | Caught, logged, FSM continues |
+| **PreOp stuck-reed escape** | Reed-switch stuck closed (manuf. magnet residue) | This page (`gentracker.cpp::PreOperationalState`) | After 20 s, force transit to Operational |
+| **Cooldown gate** | Latent tasks posted before cycle complete | [`13 § D.5`](13-‐-Underwater-and-Behavioral-Modes.md#d5-defensive-gates-added-2026-05) | Active until cooldown expires |
+| **Rate limiter** | Burst TX exceeding battery budget | [`11 § E.4`](11-‐-Satellite-Communication.md#e4-rolling-rate-limiter--applies-to-all-tx-rlp01rlp03) (`rate_limiter.cpp`) | Configurable rolling window |
+| **Spacing-guard** | Immediate-TX sites firing back-to-back | [`11 § E.5`](11-‐-Satellite-Communication.md#e5-spacing-guard-uptime-based-rtc-immune) (uptime-based, RTC-immune) | Bounded by `surfacing_burst_init_s` |
+| **SMD FAST/SAFE autofallback** | SMD timing too tight for batch / environment | [`11 § Part D`](11-‐-Satellite-Communication.md#part-d--smd-timing-fastsafe-autofallback-smd-only) | 3 errors → SAFE; trust window 1 h → 24 h |
+| **ArgosTxService::service_term hardening** (FIX F) | Radio rail left indeterminate on FSM teardown | `argos_tx_service.cpp::service_term` | Unconditional `power_off_immediate()` + state reset |
+| **ArgosTxService consecutive-device-error reset** | 3 early errors suspending TX for multi-year deploy | `argos_tx_service.cpp:537+` | Reset on every UW→surface transition |
+| **WDT 15-min** | Genuine CPU hang | `nrf_pmu.cpp::start_watchdog` | Hard reset after 15 min |
+| **WDT kicks in long ops** | Long flash op exhausts WDT | BootState mount/format, stopall per-service | Refreshed budget |
+| **`static_assert(sizeof(time_t) >= 8)`** | 32-bit time_t silently wrapping 2038 | `service.cpp` file scope | Build-time guarantee |
+
+## Field-debugging cheatsheet
+
+Counters exposed via diagnostics (STATR or logs):
+
+| Counter | Meaning | Threshold for concern |
+|---|---|---|
+| `bootfail_noinit.consecutive_failures` | Boots since last successful Operational | > 1 = something blocking init |
+| `m_diag.dive_timeout_count` (SWS) | `UW_MAX_DIVE_TIME` exceeded | > 1/day = sensor drift or misconfig |
+| `m_diag.force_surface_count` (SWS) | Cascade level 3 fired | > 0 = sustained sensor issue |
+| `m_diag.stuck_recovery_count` (SWS) | Air baseline collapse recovery | > 0 = dry-electrode reading anomaly |
+| `m_diag.invalid_adc_count` (SWS) | SAADC returned invalid value | > 60 in a row = ADC hardware issue |
+| `RateLimiter::s_noinit.count` | Current TX in rolling window | Compare with RLP03 |
+| `RateLimiter::passive_count` | TX blocked by rate limit | Per-deployment config |
+| `HauledModeService::m_dive_count` | UW events since last HAULED engagement | High = animal active |
+
+## Known gaps (deferred)
+
+| # | Gap | Where | Why deferred |
+|---|---|---|---|
+| F1 | `m_safe_trust_window_hours` not persisted | SMD autofallback | Reboots rare on sealed turtles |
+| F2 | `m_safe_mode_since_ms` reset on reboot | SMD autofallback | Same |
+| F5 | No WDT kick in `write_credentials_from_config` | SMD credentials write | ~720 ms blocking, fits in 15-min budget |
+| — | No adaptive water DOWN recalib | SWS detection | See [`.claude/sws_adaptive_water_down.md`](../sws_adaptive_water_down.md) |
+| — | Stuck SMD MAC_TX_TIMEOUT indistinguishable from "no satellite" | SMD autofallback | Relies on Argos-side observability to detect dead unit |
 
 ---
 
@@ -615,4 +743,4 @@ The 15-min nRF WDT is kicked by `GenTracker::kick_watchdog()` posted at HIGHEST 
 
 This means a single subsystem hang is bounded by the WDT (15 min max), then the boot-fail counter handles the recovery cycle. Worst-case unattended recovery: ~75 min (5 × 15 min) before falling through to OffState.
 
-See [18 — Time-based Defenses & RTC Strategy](18-‐-Time-based-Defenses-and-RTC-Strategy.md) for the full architecture including RTC handling under sealed operation.
+See [Sealed-device hardening](#sealed-device-hardening) above for the defense layer catalog and [10 — GPS Guide § Part E](10-‐-GPS-Guide.md#part-e--rtc-strategy) for RTC handling under sealed operation.

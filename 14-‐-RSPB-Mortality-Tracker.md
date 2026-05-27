@@ -549,7 +549,7 @@ Three dedicated RSPB packet types (see [Satellite Message Format](10-Satellite-M
 [Type 3b][Time 16b][GPS 51b][Battery 8b][Pressure 29b][Thermistor 14b][AXL X 15b][AXL Y 15b][AXL Z 15b][Activity 8b][Mortality% 7b][reserved 3b][CRC8 8b]
   3 + 16 + 51 + 8 + 29 + 14 + 15 + 15 + 15 + 8 + 7 + 3 + 8 = 192 bits (24 bytes)
 ```
-The CRC8 covers bits 0..183. See [Satellite Message Format](10-‐-Satellite-Message-Format.md) for the algorithm.
+The CRC8 covers bits 0..183. See [11 — Satellite Communication § F.2 Error correction & CRC](11-‐-Satellite-Communication.md#f2-error-correction--crc) for the algorithm.
 
 **RSPB Short (with GPS, 122 bits):**
 ```

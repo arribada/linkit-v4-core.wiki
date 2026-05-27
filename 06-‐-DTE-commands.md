@@ -74,7 +74,6 @@ $N;COMMAND#LEN;ERROR_CODE\r
 | [SATDP](#satdp----satellite-doppler-calibration) | Start periodic Doppler TX calibration |
 | [SMDDFU](#smddfu----smd-satellite-dfu) | SMD module firmware update |
 | [SMDTST](#smdtst----smd-spi-test) | SMD SPI connectivity test |
-| [SMDCD](#smdcd----smd-credentials-write) | Write SMD credentials to config store |
 | [SATVF](#satvf----communications-credentials-verify) | Verify comm module credentials (Argos or LoRa) |
 | **Sensor Commands** | |
 | [SENSR](#sensr----read-sensor-values) | Read live sensor values |
@@ -166,6 +165,16 @@ $PARMW#011;GNP01=1,ARP05=120\r
 ```
 
 Error 4 (VALUE_OUT_OF_RANGE) if a value exceeds the parameter's allowed range.
+
+### Round-trip safety on `permitted_values` enums (fix `c28ca4a3`)
+
+Previously, a `permitted_values={0U}` enum (e.g. `SMD_DEGRADED_MODE` accepting only `0`) made the DTE decoder throw `DTE_PROTOCOL_VALUE_OUT_OF_RANGE` during PARMW decoding whenever the GUI **wrote the slot back at its current value** (autofallback engages SAFE by setting it to 1; later PARMW with SMP00=1 would throw). The throw escapes the per-slot try/catch in `PARMW_REQ` because the decoder runs BEFORE that loop, and was only caught at the top-level handler which cleared the response. GUI then saw a timeout and "lost" the whole config read/write session.
+
+**Fix**: rejection now happens via the explicit check in `PARMW_REQ` (rejected via `rejected_keys` without throwing). Non-zero writes are reported and every other slot in the batch still applies. The `permitted_values` field is kept for declarative documentation.
+
+### Operator-clear path for SMP00 (commit `29af5362`)
+
+`SMD_DEGRADED_MODE` (SMP00) flipped from read-only to writable. `PARMW SMP00=0` is now accepted (clears SAFE mode immediately, next TX uses FAST). `PARMW SMP00=1` is rejected — manual SAFE engagement remains under exclusive autofallback control (3 consecutive cascade errors). Lazy sync of the runtime flag at the top of `SmdSat::send()` makes the change take effect on the next TX without requiring a reboot.
 
 ### Commonly Used Parameters
 
@@ -430,6 +439,8 @@ $SATDP#000;\r
 → $O;SATDP#000;\r
 ```
 
+**LED feedback (commit `143aedc9`)**: SATDP bypasses `ArgosTxService` and calls `smd_sat_instance->send()` directly, so the operational FSM never emits `SERVICE_ACTIVE` for `ARGOS_TX` and the MAGENTA-on-TX LED dispatch in `gentracker.cpp` is skipped. The DTE handler now dispatches `SetLEDArgosTX` / `SetLEDArgosTXComplete` at every Doppler send and `KineisEvent` so the bench operator sees the same visual cue as a deployed Argos transmission. `cert_tx_active()` short-circuits the `LED_MODE_GUARD`, so the flash happens regardless of `LED_MODE`.
+
 ## SMDDFU -- SMD Satellite DFU
 
 Manage SMD module firmware updates over SPI. Only on `ARGOS_SMD=ON` builds.
@@ -458,23 +469,6 @@ Run full SPI diagnostic against the SMD module.
 $SMDTST#000;\r
 → $O;SMDTST#LEN;<test_results_text>\r
 ```
-
-## SMDCD -- SMD Credentials Write
-
-Write SMD credentials to the **config store**. The firmware automatically writes them to the SMD hardware at the next TX (dirty flag mechanism — no immediate hardware write).
-
-This is equivalent to calling `PARMW` on IDP12, IDT06, IDP13, IDP14 individually, but in a single command for backward compatibility with pylinkit.
-
-Args: `id` (uint), `addr` (hex), `seckey` (text), `radioconf` (text).
-
-```
-$SMDCD#LEN;12345,ABCDEF01,0123456789ABCDEF,<radioconf>\r
-→ $O;SMDCD#000;\r
-```
-
-Updates: `ARGOS_DECID` (IDP12), `ARGOS_HEXID` (IDT06), `ARGOS_SECKEY` (IDP13), `ARGOS_RADIOCONF` (IDP14).
-
-**Note:** When `ARGOS_ADAPTIVE_MODULATION` (ARP54) is enabled, the master RCONF (IDP14) is ignored at runtime. Instead, per-modulation RCONFs (ARP51/52/53) are used. Configure these via `PARMW`.
 
 ## SATVF -- Communications Credentials Verify
 
@@ -762,7 +756,7 @@ $O;SWSSTATS#LEN;<stuck_rec>,<coh_recalib>,<dive_to>,<force_surf>,<spike_rej>,<pe
 
 | # | Field | Triggered by |
 |---|-------|--------------|
-| 1 | `stuck_rec` | Air-baseline collapse + surface state ⇒ proactive recovery (M6 in [13 — SWS Algorithm § Robustness](13-‐-SWS-Algorithm.md)) |
+| 1 | `stuck_rec` | Air-baseline collapse + surface state ⇒ proactive recovery (M6 in [13 — Underwater & Behavioral Modes § Safety mechanisms](13-‐-Underwater-and-Behavioral-Modes.md#part-c--safety-mechanisms-m1m12)) |
 | 2 | `coh_recalib` | Coherence recalibration after baseline drift |
 | 3 | `dive_to` | `UW_MAX_DIVE_TIME` exceeded (water baseline recalibrated up) |
 | 4 | `force_surf` | Cascade level 3 fired — surface forced after 3 consecutive `UW_MAX_DIVE_TIME` events |

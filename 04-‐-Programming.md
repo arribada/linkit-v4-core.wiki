@@ -173,9 +173,13 @@ The log output interface is configured via `DEBUG_OUTPUT_MODE` (DTE key: `DBP01`
 | 0 | UART | **J3** connector (UART 460800 baud, requires USB-to-UART adapter) | RSPB |
 | 1 | USB_CDC | USB connector (virtual serial port) | LinkIt V4 (KIM, SMD, LoRa) |
 | 2 | BLE_NUS | Bluetooth Low Energy Nordic UART Service | - |
-| 3 | NONE | No debug output (**recommended for field deployment**) | - |
+| 3 | NONE | No debug output (**recommended for field deployment**) | **Release builds** (`CMAKE_BUILD_TYPE=Release` / `NDEBUG` defined) — every board |
 
+> **Build-time default**: Release builds **force NONE** at startup regardless of board — USB CDC is not enumerated, UART debug TX stays idle, BLE NUS debug stream is empty (DTE responses still work). Debug builds keep their board-default (USB_CDC on LinkIt, UART on RSPB). See [Building § Release build behaviour](03-‐-Building.md#release-build-behaviour--debug-output-is-off-by-default).
+>
 > **Power note:** Mode NONE reduces idle power from ~1.9mA to ~10µA by not initializing any debug peripheral. The internal `system.log` (filesystem) continues recording all INFO/WARN/ERROR messages, retrievable via BLE in configuration mode.
+>
+> **Runtime override**: `PARMW,DBP01,<mode>` switches at runtime on a Release device too — useful for short diagnostic windows on a deployed unit (it persists in flash, so remember to revert before sealing).
 
 ## Connecting to Debug Log
 
@@ -352,4 +356,4 @@ nrfjprog -f nrf52 --reset
 - [Board Variants](https://github.com/arribada/linkit-v4-core/wiki/05-%E2%80%90-Boards) — Hardware specs, parameters, and configuration per board
 - [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands) — Full protocol and command documentation
 - [Architecture Overview](https://github.com/arribada/linkit-v4-core/wiki/07-%E2%80%90-Architecture) — Firmware design and service model
-- [Application Behavior](https://github.com/arribada/linkit-v4-core/wiki/11-%E2%80%90-LinkIt-UW-Behavior) — Underwater mode, RSPB duty cycling, SWS algorithm
+- [Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md) — UW detection, SWS algorithm, cooldown, HAULED
