@@ -94,12 +94,14 @@ The RGB LED provides visual feedback on the tracker state:
 | Flashing | Red | Error / PreOperational error |
 | Solid | Blue | Configuration mode — waiting for BLE connection |
 | Flashing | Blue | Configuration mode — BLE not connected |
-| Flashing slow | Cyan | GPS acquisition in progress |
-| Solid (3s) | Green | GPS fix acquired |
-| Solid (3s) | Red | GPS acquisition failed (no fix) |
-| Flash (100ms) | Green | Surface detected (underwater → surface transition) |
-| Flash (100ms) | Blue | Dive detected (surface → underwater transition) |
-| Solid | Magenta | Argos satellite transmission in progress |
+| Flashing slow | Cyan | GPS acquisition in progress (`LEDGNSSOn`) |
+| Double-blink (~500 ms, 120 ms cadence) | Cyan | **CloudLocate raw captured** — GNP53 ended the session on first raw measurement (`LEDGNSSCloudLocateReady`) |
+| Double-blink (~500 ms, 120 ms cadence) | Green / Red | **GNSS end-of-session, rail kept on (deep-idle)** — M10Q in PMREQ-backup (~10 µA). Green = had a valid fix; Red = no fix (`LEDGNSSDeepIdle`) |
+| Fast-blink (~500 ms, 50 ms cadence ≈ 10 Hz) | Green / Red | **GNSS end-of-session, rail cut (power-off)** — full M10Q power-off, next session cold-boots. Green = had a valid fix; Red = no fix (`LEDGNSSPowerOff`) |
+| Solid (1.5 s) | Red | Legacy GNSS no-fix fallback (`LEDGNSSOffWithoutFix`, shortened from 3 s) — only fires when neither deep-idle nor power-off event was emitted |
+| Flash (100 ms) | Green | Surface detected (underwater → surface transition) |
+| Flash (100 ms) | Blue | Dive detected (surface → underwater transition) |
+| Solid | Magenta | Argos satellite transmission in progress (also fires during `SATDP` cert/calibration regardless of `LED_MODE`) |
 | Solid | Yellow | Battery critical |
 | Alternating | Blue/White | OTA firmware upload in progress (BLE transfer) |
 | Solid (1.5s) | Green | OTA upload CRC verified — resetting to apply |

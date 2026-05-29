@@ -548,21 +548,38 @@ Note: deep-idle always-on is 4× more conso than aggressive AXL+AssistNow with r
 
 # Part J — LED indicators
 
-GPS-related LED states emitted by `ledsm.cpp`:
+GPS-related LED states emitted by `ledsm.cpp` (commit `c9006b65`, 2026-05). The end-of-session patterns were redesigned so that the operator can distinguish the **sleep depth** of the M10Q at a glance: double-blink = rail still on, M10Q in PMREQ-backup; fast-blink = rail cut, full power-off, next session is a cold boot.
 
-| State | Pattern | Color | When |
-|---|---|---|---|
-| `LEDGNSSAcquiring` | Slow blink | Cyan | GPS acquisition in progress |
-| `LEDGNSSFix` | 100 ms flash | Green | Valid fix obtained (hAcc ≤ threshold) |
-| `LEDGNSSNoFix` | 100 ms flash | Red | Acquisition timeout without valid fix |
-| `LEDGNSSCloudLocateReady` | Double-blink | Cyan | CLOUDLOCATE_ONLY (GNP53): raw captured, session ending |
-| **`LEDGNSSDeepIdle`** | Double-blink | Cyan/Yellow (latched fix validity) | M10Q entered PMREQ-backup (rail still on) |
-| **`LEDGNSSPowerOff`** | Fast blink | Cyan/Yellow (latched fix validity) | Rail cut after end-of-session |
-| `LEDGNSSOffWithoutFix` | 1.5 s solid | Red | Legacy fallback (shortened from 3 s) |
+| State | Pattern (period) | Color (fix → / no-fix →) | Duration | When |
+|---|---|---|---|---|
+| `LEDGNSSOn` (legacy `LEDGNSSAcquiring`) | Slow blink CYAN | Cyan | continuous | GPS acquisition in progress (until session ends) |
+| `LEDGNSSCloudLocateReady` | Double-blink (120 ms alternate) | Cyan | ~500 ms | **CLOUDLOCATE_ONLY (GNP53) raw captured** — session terminating on first raw measurement. Transit back to `LEDGNSSOn` if GPS still active, else `LEDOff`. |
+| **`LEDGNSSDeepIdle`** (new 2026-05) | Double-blink (120 ms alternate) | **GREEN / RED** | ~500 ms | **GNSS session ended, rail kept on (GNP52)** — M10Q parked in PMREQ-backup (~10 µA). Color reflects whether session captured a valid fix. Then transit to `LEDOff`. |
+| **`LEDGNSSPowerOff`** (new 2026-05) | Fast-blink (50 ms ≈ 10 Hz) | **GREEN / RED** | ~500 ms | **GNSS session ended, rail cut** — full M10Q power-off, next session cold-boots. Color reflects whether session captured a valid fix. Visually heavier than deep-idle on purpose. |
+| `LEDGNSSOffWithoutFix` (legacy fallback) | Solid | Red | **1.5 s** (was 3 s) | Fires only when neither `GNSS_OFF_DEEP_IDLE` nor `GNSS_OFF_POWEROFF` event was emitted. Defers 500 ms if `LEDGNSSCloudLocateReady` is in progress, to avoid stomping the CYAN double-blink. |
+| `LEDArgosTX` | Solid MAGENTA | Magenta | duration of TX | Argos satellite transmission in progress (also fires for `SATDP` cert/calibration regardless of `LED_MODE`, commit `143aedc9`). |
 
-LED color picked from **latched fix validity** (4 combinations: fix / no-fix × deep-idle / power-off). Events `GNSS_OFF_DEEP_IDLE` and `GNSS_OFF_POWEROFF` emitted from all end-of-session paths.
+## Sleep-depth distinction rationale
 
-WARM-path detection via `state_poweroff` flag (GPIO read broken by input-disconnect when rail is off). `m_pmreq_baud` tracks the actual PMREQ baud for EXTINT-wake pre-sync. `poweroff_from_deep_idle()` makes GNP52 auto-off cut the rail for real. `service_term` routes through `poweroff_from_deep_idle` when in backupidle.
+Before commit `c9006b65`, end-of-session LED was always a solid 3 s flash GREEN (fix) or RED (no fix) via the legacy `LEDGNSSOffWithFix` / `LEDGNSSOffWithoutFix` states — and there was no way to tell whether the rail had been cut or whether the M10Q was in PMREQ-backup. With `GNP52 GNSS_DEEP_IDLE_AFTER_OFF_S` now controlling sleep depth per-session, the operator needs to see which sleep mode the device just entered:
+
+| Pattern | Sleep depth | Next session TTFF |
+|---|---|---|
+| Double-blink (`LEDGNSSDeepIdle`) | M10Q PMREQ-backup, rail on (~10 µA) | Warm start ~3-15 s (BBR + almanac + ANO preserved) |
+| Fast-blink (`LEDGNSSPowerOff`) | Full rail cut, M10Q off (0 µA) | Cold start ~30-120 s (BBR lost) |
+
+The color (GREEN = valid fix this session, RED = no valid fix) is **latched** from the session result, not from the persistent BBR state — so on the second consecutive session that completes deep-idle without ever getting a fix, you'll see RED double-blink even though the M10Q is happily sleeping at 10 µA.
+
+## End-of-session events emitted by `gps_service.cpp`
+
+- `GNSS_OFF_DEEP_IDLE` — emitted from all paths that leave the rail on (rail in PMREQ-backup). LED FSM dispatches `SetLEDGNSSDeepIdle`.
+- `GNSS_OFF_POWEROFF` — emitted from all paths that cut the rail (`service_term` R2, GNP52 auto-off timer firing via `poweroff_from_deep_idle()`, R5 24 h hygiene cycle, FIX 4 `GNSS_EN=false` rail-cut). LED FSM dispatches `SetLEDGNSSPowerOff`.
+
+WARM-path detection via the `state_poweroff` flag (GPIO read on `GPIO_GPS_PWR_EN` is broken by input-disconnect when rail is off — can't use GPIO state to infer the rail state). `m_pmreq_baud` tracks the actual PMREQ baud for EXTINT-wake pre-sync. `service_term` routes through `poweroff_from_deep_idle` when called while in backupidle, so even a transit out of OperationalState fires `GNSS_OFF_POWEROFF` correctly and the LED reflects the actual hardware state.
+
+## LED freeze safety
+
+Every LED state arms a freeze-safety timeout (`LED_FREEZE_TIMEOUT_MS = 650 s`, bumped 130 s → 650 s in `cc429222` to cover the full configurable range of `GNSS_COLD_ACQ_TIMEOUT` 10-600 s + 50 s margin). If the FSM somehow gets stuck in a single LED state past 650 s, the safety fires `SetLEDOff`. Still well below the 15 min system watchdog, so a true freeze still recovers automatically; the LED safety is for catastrophic FSM hangs, not for tight UX timing. The PreOperationalState / LEDOff disarm this safety (magnet activation UX must remain visible until magnet release; commit `bc11660b`).
 
 ---
 
