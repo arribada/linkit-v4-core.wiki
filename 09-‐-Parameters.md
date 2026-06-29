@@ -89,6 +89,13 @@ These parameters control how and when the device transmits to Argos satellites.
 |-----|------|-------|---------|-------------|
 | ARP18 | DUTY_CYCLE | 0-16777215 | 0 | **24-bit duty cycle mask** (one bit per hour, bit 0 = midnight UTC). Only used when ARGOS_MODE=DUTY_CYCLE. Each set bit enables TX during that hour. Example: `0x0F0F0F` = TX during hours 0-3, 8-11, 16-19. |
 
+## No-Fix TX Policy
+
+| Key | Name | Values | Default | Description |
+|-----|------|--------|---------|-------------|
+| ARP36 | ARGOS_TX_NO_FIX_POLICY | 0,1,2 | 0 (NO_TX) | **What to transmit when a cycle has no fresh GPS fix** (LEGACY / DUTY_CYCLE / PASS_PREDICTION only). **0 = NO_TX**: no message — real fixes are still sent `NTRY_PER_MESSAGE` times then go silent (no infinite replay, no `0xFF` heartbeat); restores the pre-v4 "no fix → no message" behavior. **1 = LAST_KNOWN**: keep re-sending the last known good position while younger than `ARGOS_LAST_KNOWN_MAX_AGE_S` (ARP37); older → silent. **2 = EMPTY_POS**: legacy v4 behavior — cache a `0xFF` "alive" heartbeat + replay history indefinitely. `SURFACING_BURST` / `HAULED` are unaffected (own cascade / `HAULED_GNSS_STRAT`). See [Satellite Communication → No-fix TX policy](11-%E2%80%90-Satellite-Communication#no-fix-tx-policy). |
+| ARP37 | ARGOS_LAST_KNOWN_MAX_AGE_S | 0-4294967295 | 86400 | **Max age (seconds) of the last-known position** re-sent in LAST_KNOWN (ARP36=1). A position older than this is dropped → behaves as NO_TX. Default 24 h. Distinct from `GNSS_REUSE_FIX_MAX_AGE_S` (GNP50, hauled REUSE_LAST). |
+
 ---
 
 # Argos Satellite RX
@@ -145,6 +152,7 @@ These parameters control the u-blox M10Q GNSS module: when it runs, how it filte
 | GNP26 | GNSS_TRIGGER_ON_AXL_WAKEUP | false | **Trigger GNSS on accelerometer wakeup.** Start GNSS when the BMA400 detects motion. Useful for stationary deployments (e.g., nests) where the animal may not move for hours. |
 | GNP28 | GNSS_TRIGGER_COLD_START_ON_SURFACED | false | **Force cold start on surfacing.** Discard cached data and do a full cold start when surfacing. Useful if the device has been underwater for so long that ephemeris is stale. |
 | GNP23 | GNSS_COLD_START_RETRY_PERIOD | 1-MAX | 60s | **Cold start retry interval.** After a failed cold start, wait this many seconds before trying again. Prevents continuous GNSS drain after repeated failures. |
+| GNP54 | GNSS_COLD_START_AFTER_NTRY | 0-255 | 0 (off) | **Auto cold start after N consecutive failed sessions.** 0 = disabled (no behavior change). N > 0: after N consecutive GNSS sessions with no fix (no PVT *and* no CloudLocate, counted across surfaces), the next acquisition does a TRUE cold start (BBR wipe) with the cold timeout — recovers a receiver stuck on stale/corrupt assistance without touching healthy tags. Suggested: 5. A deep-diving turtle may not give enough continuous sky to complete the cold start — this is a safety net, not a substitute for valid AssistNow/ANO. Prefer this over GNP28 for routine recovery. |
 | GNP30 | GNSS_SESSION_SINGLE_FIX | BOOL | false | **Stop GNSS after first valid fix.** For RSPB: set to 1. Saves significant power by powering off GNSS immediately after one fix instead of continuing to acquire fixes for the depth pile. |
 
 ## AssistNow
@@ -265,6 +273,9 @@ These parameters control how the device detects whether the animal is submerged.
 | UNP03 | SAMPLING_UNDER_FREQ | 1s | **Sampling interval underwater (seconds, FLOAT).** How often the SWS electrode is read while submerged. Lower = faster surface detection but more power. Sub-second values supported (e.g. `0.1` = 100 ms). Range: 0.1–86400 s. |
 | UNP04 | SAMPLING_SURF_FREQ | 10s | **Sampling interval at surface (seconds, FLOAT).** How often the SWS electrode is read while at the surface. Sub-second values supported (e.g. `0.5` = 500 ms). Range: 0.1–86400 s. |
 | UNP08 | UW_PIN_SAMPLE_DELAY_US | 1000µs | **Initial RC charge time before ADC read, in microseconds.** Seed value for the adaptive sample delay, clamped by UNP09/UNP10 (range 50–30000µs). Auto-adjusts based on electrode contrast. *Renamed from `UW_PIN_SAMPLE_DELAY` (was in ms) for unit consistency with UNP09/UNP10. Config version 0x1D→0x1E — old configs reset to default on first boot.* |
+| UNP05 | UW_MAX_SAMPLES | 1 | **Max readings per detection cycle (multi-sample debounce).** The UWDetector takes up to this many samples per cycle, spaced by `UW_SAMPLE_GAP`, before deciding wet/dry. `1` = single-shot (the analog SWS path forces 1). Range 1+. |
+| UNP06 | UW_MIN_DRY_SAMPLES | 1 | **Dry readings needed to confirm surface.** Within a cycle's batch, this many consecutive "dry" samples declares surface and ends the batch early. Higher = more debounce against splashes/spray. Range 1+. |
+| UNP07 | UW_SAMPLE_GAP | 1000 (ms) | **Delay between consecutive samples within a detection batch.** Spaces out the multi-sample readings (only relevant when `UW_MAX_SAMPLES` > 1). Range 1+. |
 
 ## Safety
 
