@@ -49,7 +49,7 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Values | Description |
 |-----|------|--------|-------------|
-| ARP01 | ARGOS_MODE | OFF=0, PP=1, LEGACY=2, DUTY=3, DOPPLER=4, SURFACING_BURST=5 | **Argos transmission mode.** Determines how the device schedules satellite transmissions. **PASS_PREDICTION (1)**: Uses AOP satellite pass data to transmit only when a satellite is overhead — most power-efficient but requires valid AOP data. **LEGACY (2)**: Transmits at fixed intervals regardless of satellite positions — simple but wastes power on transmissions with no satellite overhead. **DUTY_CYCLE (3)**: Transmits during configurable time windows (24-bit mask, one bit per hour). **DOPPLER (4)**: Minimal 3-byte packets for Doppler-based positioning — no GPS data, satellites estimate position from frequency shift. Used in low battery mode. **SURFACING_BURST (5)**: Doppler burst on surface detection, then GNSS TX when fix available. See [Linkit UW Behavior](11-%E2%80%90-Linkit-UW-Behavior) and [Argos TX Modes](14-%E2%80%90-Argos-TX-Modes). |
+| ARP01 | ARGOS_MODE | OFF=0, PP=1, LEGACY=2, DUTY=3, DOPPLER=4, SURFACING_BURST=5 | **Argos transmission mode.** Determines how the device schedules satellite transmissions. **PASS_PREDICTION (1)**: Uses AOP satellite pass data to transmit only when a satellite is overhead — most power-efficient but requires valid AOP data. **LEGACY (2)**: Transmits at fixed intervals regardless of satellite positions — simple but wastes power on transmissions with no satellite overhead. **DUTY_CYCLE (3)**: Transmits during configurable time windows (24-bit mask, one bit per hour). **DOPPLER (4)**: Minimal 3-byte packets for Doppler-based positioning — no GPS data, satellites estimate position from frequency shift. Used in low battery mode. **SURFACING_BURST (5)**: Doppler burst on surface detection, then GNSS TX when fix available. See [Underwater & Behavioral Modes](13-%E2%80%90-Underwater-and-Behavioral-Modes) and [Argos TX Modes](11-%E2%80%90-Satellite-Communication). |
 
 ## Transmission Timing
 
@@ -207,7 +207,7 @@ To compute the value: **add the decimal values** of each constellation you want 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
 | GNP44 | GNSS_ANO_STALE_DAYS | 0-365 | 5 | **AssistNow Offline (ANO) staleness threshold in days.** ANO data older than this is considered stale — the receiver falls back to cold start timeout instead of warm start. **0 = never discard** (use ANO regardless of age). 5 days is aggressive but ensures fresh orbital data for marine deployments where timing matters. Increase to 14-25 days if BLE updates are infrequent. |
-| GNP45 | GNSS_FASTLOC_MODE | UINT (0-2) | 0 | **Fastloc mode.** `0`=OFF (no fallback), `1`=DEGRADED_PVT (send degraded GPS fix — ex-fastloc), `2`=CLOUDLOCATE (send raw GNSS measurement snapshot for cloud positioning). See [Satellite Message Format](10-%E2%80%90-Satellite-Message-Format). **Rétrocompatible:** ancien `false`=0, `true`=1. |
+| GNP45 | GNSS_FASTLOC_MODE | UINT (0-2) | 0 | **Fastloc mode.** `0`=OFF (no fallback), `1`=DEGRADED_PVT (send degraded GPS fix — ex-fastloc), `2`=CLOUDLOCATE (send raw GNSS measurement snapshot for cloud positioning). See [Satellite Message Format](11-%E2%80%90-Satellite-Communication). **Rétrocompatible:** ancien `false`=0, `true`=1. |
 | GNP46 | GNSS_CLOUDLOCATE_FORMAT | UINT (0-2) | 0 | **CloudLocate measurement format** (only when GNP45=2). `0`=MEASC12 (12B, needs position hint, compatible with sensor messages), `1`=MEAS20 (20B, autonomous, LDA2 only on Argos), `2`=MEAS50 (50B, LoRa only). MEAS50 on Argos board automatically falls back to MEAS20. |
 | GNP51 | GNSS_CLOUDLOCATE_ALWAYS | BOOL | false | **CloudLocate at every surface (override).** Default behavior captures raw measurements only on the FIRST surface acquisition of a session (cold-start path), then powers off as soon as a real fix arrives on subsequent warm surfaces — battery-friendly but no fallback if warm fix fails. When `true`, raw-meas is captured at EVERY SURFACING_BURST surface, regardless of whether a real fix is obtained, giving the cloud a position fallback even when warm-GPS misses the 30 s timeout. Trade-off: GPS stays on the full cold_acq_timeout each surface (~30 s with fresh ANO). Useful for short-surface species (turtles surfacing < 30 s). Requires `GNP45=2` and `ARGOS_MODE=SURFACING_BURST`. |
 | ~~GNP47~~ | ~~GNSS_BCKP_CHARGE_INT~~ | ~~UINT~~ | — | **DEPRECATED 2026-05** — slot `_RESERVED_223`. Replaced by `GNP52 GNSS_DEEP_IDLE_AFTER_OFF_S`. DTE `PARMR/PARMW` on the old key returns `PARAM_KEY_NOT_FOUND`. Existing flash values are inert (slot reserved for flash-layout compat). |
@@ -555,7 +555,7 @@ Per-modulation radio configurations and adaptive modulation control. When adapti
 
 # Surfacing Burst
 
-Parameters for the Surfacing Burst mode (ARP01=5). See [Linkit UW Behavior](11-%E2%80%90-Linkit-UW-Behavior) for detailed session timeline.
+Parameters for the Surfacing Burst mode (ARP01=5). See [Underwater & Behavioral Modes](13-%E2%80%90-Underwater-and-Behavioral-Modes) for detailed session timeline.
 
 ## Doppler Phase
 

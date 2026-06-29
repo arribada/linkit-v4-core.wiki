@@ -199,7 +199,7 @@ See the [Parameters page](09-‐-Parameters.md) for the full parameter reference
 - **GPS Model:** Airborne (`GNP11=6`)
 - **Duty Cycling:** TPL5111 auto-wakeup, controlled by `BOOT_COUNTER_MODULO`
 
-See [RSPB Behavior](12-RSPB-Mortality-Tracker.md) for details.
+See [RSPB Behavior](14-‐-RSPB-Mortality-Tracker.md) for details.
 
 ---
 
@@ -237,7 +237,7 @@ The tracker supports over-the-air firmware updates via BLE:
 4. LED alternates blue/white during update
 5. Tracker reboots automatically on success
 
-See [Programming](03-Programming.md) for details.
+See [Programming](04-‐-Programming.md) for details.
 
 ---
 
@@ -261,5 +261,5 @@ See [Programming](03-Programming.md) for details.
 - [Board Variants](05-‐-Boards.md) — Hardware differences between boards
 - [Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md) — UW detection, SWS algorithm, cooldown, HAULED
 - [Satellite Communication](11-‐-Satellite-Communication.md) — KIM / SMD SPI / SMD UART, all 6 Argos TX modes, message formats, decision guide
-- [RSPB Tracker](12-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
-- [Developer Quick Start](02-Developer-Quick-Start.md) — Building firmware from source
+- [RSPB Tracker](14-‐-RSPB-Mortality-Tracker.md) — Bird tracker, duty cycling, mortality
+- [Developer Quick Start](02-‐-Developer-quick-start.md) — Building firmware from source

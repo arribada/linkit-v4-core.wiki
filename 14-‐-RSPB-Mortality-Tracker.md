@@ -536,7 +536,7 @@ The service writes a `MortalityLogEntry` to `mortality.log` on each evaluation, 
 
 **RSPB Satellite Messages:**
 
-Three dedicated RSPB packet types (see [Satellite Message Format](10-Satellite-Message-Format.md) for full decoding):
+Three dedicated RSPB packet types (see [Satellite Message Format](11-‐-Satellite-Communication.md) for full decoding):
 
 | Type | Name | Modulation | Bits | When Used |
 |------|------|-----------|------|-----------|

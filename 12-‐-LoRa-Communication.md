@@ -766,7 +766,7 @@ Surface 4 → fix C → stocké [A, B, C]      → phase 2 → TX inclut [A, B, 
 ### Eviction FIFO sur pile pleine
 
 Quand `ARGOS_DEPTH_PILE` est atteint (ex: cap=4) et qu'un nouveau fix arrive :
-- L'entrée la **plus ancienne** est éjectée via `pop_front()` ([depth_pile.hpp:55](core/services/depth_pile.hpp#L55))
+- L'entrée la **plus ancienne** est éjectée via `pop_front()` ([depth_pile.hpp:55](https://github.com/arribada/linkit-v4-core/blob/main/core/services/depth_pile.hpp#L55))
 - Cette éviction est **inconditionnelle** — même si l'entrée évincée n'a pas
   fini ses retries (`burst_counter > 0`)
 - C'est un choix délibéré : sur tortue à surfacings courts, garder du frais

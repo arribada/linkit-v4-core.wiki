@@ -34,7 +34,7 @@ nrfjprog -f nrf52 --reset
 
 All paths are relative to `ports/nrf52840/`.
 
-> **Note:** The merged hex is only generated if the bootloader has been built first. See [Developer Quick Start - Build the Bootloader](02-Developer-Quick-Start.md#4-build-the-bootloader-first-time-only).
+> **Note:** The merged hex is only generated if the bootloader has been built first. See [Developer Quick Start - Build the Bootloader](02-‐-Developer-quick-start.md#4-build-the-bootloader-first-time-only).
 
 ### App-Only Flash (Development)
 
