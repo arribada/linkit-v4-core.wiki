@@ -472,7 +472,7 @@ PARMW SBP04 4                  # SURFACING_BURST_MAX_MSG (limite quota Fair Use)
 # === Phase 2 GNSS ===
 PARMW ARP05 90                 # TR_NOM = 90 s (> 64 s off-time DR3)
 PARMW ARP16 4                  # ARGOS_DEPTH_PILE = 4 fixes / packet
-PARMW NTRY01 3                 # NTRY_PER_MESSAGE = 3
+PARMW ARP19 3                  # NTRY_PER_MESSAGE = 3
 
 # === Fastloc CloudLocate MEAS50 ===
 PARMW GNP45 1                  # GNSS_FASTLOC_MODE = CLOUDLOCATE
@@ -586,7 +586,7 @@ PARMW SBP04 8                  # SURFACING_BURST_MAX_MSG = 8 (pas de Fair Use)
 # === Phase 2 GNSS — TX plus fréquent autorisé sans Fair Use ===
 PARMW ARP05 90                 # TR_NOM = 90 s
 PARMW ARP16 8                  # ARGOS_DEPTH_PILE = 8 (max ~88 B, fits DR3)
-PARMW NTRY01 3
+PARMW ARP19 3
 
 # === Fastloc CloudLocate ===
 PARMW GNP45 1                  # GNSS_FASTLOC_MODE = CLOUDLOCATE

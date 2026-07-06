@@ -118,21 +118,19 @@ The Argos mode (`ARP01`) determines how and when satellite transmissions are sch
 | DRY_TIME_BEFORE_TX | UNP02 | 0 | Delay after surfacing before TX allowed (s) |
 | MIN_SURFACE_CYCLE_INTERVAL_S | UNP20 | 2700 | Cooldown between active surface cycles (0=disabled). See [13 — Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md). |
 
-## No-fix TX policy
+## No-fix behavior (v3 heartbeat)
 
-`ARGOS_TX_NO_FIX_POLICY` (ARP36) controls what is transmitted when a GPS cycle produces **no fresh fix**, in **LEGACY**, **DUTY_CYCLE** and **PASS_PREDICTION** modes. `SURFACING_BURST` keeps its own progressive cascade (CloudLocate → degraded fastloc → cached position → Doppler) and `HAULED` keeps `HAULED_GNSS_STRAT` (HMP13) — both are unaffected by this knob.
+In **LEGACY**, **DUTY_CYCLE** and **PASS_PREDICTION** (v3 behavior, restored 2026-07): a GPS cycle that yields **no fix caches a `NO_FIX` entry** which is transmitted as a `0xFF`-position packet — an "alive" heartbeat. Each `NO_FIX` entry also **keeps its own slot on the uniform `delta_time_loc` grid** (no dedup, no purge when a real fix arrives), so multi-position packet dating stays exact. Every entry — real fix or heartbeat — is replayed per `NTRY_PER_MESSAGE` (ARP19): N>0 = exactly N transmissions, **0 = unlimited replay** until evicted by newer entries (FIFO capped at `ARGOS_DEPTH_PILE`).
 
-| Value | Mode | Behavior on a no-fix cycle | Depth-pile `burst_counter` | NO_FIX `0xFF` heartbeat |
-|---|---|---|---|---|
-| 0 | **NO_TX** *(default)* | No satellite message. A real fix is still sent `NTRY_PER_MESSAGE` times then goes inert — no infinite replay of old positions. Restores the pre-v4 "no fix → no message" behavior. | bounded = `NTRY_PER_MESSAGE` | not cached |
-| 1 | **LAST_KNOWN** | Keep re-sending the last known good position while younger than `ARGOS_LAST_KNOWN_MAX_AGE_S` (ARP37); older → silent. | `UINT_MAX` (replay) | not cached |
-| 2 | **EMPTY_POS** | Legacy v4 behavior: cache a `0xFF` "alive" heartbeat and replay history indefinitely. | `UINT_MAX` | cached |
+PASS_PREDICTION with no satellite pass found (or no known position) goes **silent** until the next GPS entry (v3 behavior — no duty-cycle fallback).
 
-**History replay** is independent of this policy: `ARGOS_DEPTH_PILE` (ARP16) sets how many past fixes are retained and replayed (≤3 positions/packet, newest→oldest), and `NTRY_PER_MESSAGE` (ARP19) how many times each entry is sent (honored in NO_TX; forced to `UINT_MAX` for EMPTY_POS/LAST_KNOWN replay).
+**First-message gate (non-RSPB).** In LEGACY/DUTY_CYCLE/PASS_PREDICTION, **no message is sent this power session until a valid GPS fix has corrected the clock** — not even a NO_FIX heartbeat or the time-sync burst. This prevents transmitting a 0xFF position on a DTE/pseudo-RTC clock before the GPS has actually fixed in the field. **RSPB is exempt** (compile-time `BOARD_RSPB`): a boot-modulo session that ends with no fix still sends its empty (0xFF) position + sensor packet. The gate is per-boot (reset every power-on).
 
-**Dates.** A [Long packet](#f4--long-packet-gnss-multi-fix) carries up to 3 positions with a single base timestamp + `delta_time_loc`. `EMPTY_POS` keeps the time grid uniform via the `0xFF` fillers; `NO_TX`/`LAST_KNOWN` drop those fillers, so the Long packet uses the **v2 skip fields** to keep every position correctly dated. **Decoders must read the v2 format-version bit / skip fields.**
+`SURFACING_BURST` keeps its own progressive cascade (CloudLocate → degraded fastloc → cached position → Doppler) and `HAULED` keeps `HAULED_GNSS_STRAT` (HMP13) — both unchanged.
 
-Parameters: `ARGOS_TX_NO_FIX_POLICY` (ARP36), `ARGOS_LAST_KNOWN_MAX_AGE_S` (ARP37) — see [09 — Parameters → No-Fix TX Policy](09-%E2%80%90-Parameters#no-fix-tx-policy).
+**Dates.** A [Long packet](#f4--long-packet-gnss-multi-fix) carries up to 3 positions with a single base timestamp + `delta_time_loc`; decoders date them on the uniform grid `date(GPS[N]) = base − N × delta_time_loc`. The `0xFF` fillers preserve that grid for GPS cycles that RUN and fail. Cycles that never run (underwater gate, GPS cooldown, NTRY backoff) leave undated gaps — same limitation as v3.
+
+> **History.** The configurable no-fix policy (`ARGOS_TX_NO_FIX_POLICY`/ARP36 + `ARGOS_LAST_KNOWN_MAX_AGE_S`/ARP37) and the "v2 skip fields" packet extension existed only 2026-06 → 2026-07 and were removed; slots 223/224 are reserved again.
 
 ## B.2 Mode 0 — OFF
 
@@ -190,7 +188,7 @@ The simplest active mode. Transmit at a fixed periodic interval.
 | DLOC_ARG_NOM | ARP11 | 3 | index | Delta-time-loc code for multi-fix packet timing |
 | ARGOS_TIME_SYNC_BURST_EN | ARP30 | true | First TX aligned to Argos time slot |
 
-**`NTRY_PER_MESSAGE` is ignored** in LEGACY (treated as UINT_MAX internally). Each GPS fix is stored once in the depth pile and transmitted through the slot rotation mechanism.
+**`NTRY_PER_MESSAGE` bounds replay** in LEGACY: each depth-pile entry is transmitted exactly N times through the slot rotation (one TX slot per repetition, so N full sweeps of the pile), then goes inert. **0 = unlimited replay** — the pile keeps cycling until newer fixes evict the entries (pre-2026-07 firmware ignored ARP19 here and always behaved like 0).
 
 ### Packet types
 
@@ -230,7 +228,7 @@ Hour:   0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19 20 21 22 23
 
 ### Parameters
 
-Same as LEGACY, plus `ARP18 DUTY_CYCLE` (24-bit hex bitmask). `NTRY_PER_MESSAGE` is ignored (same as LEGACY).
+Same as LEGACY, plus `ARP18 DUTY_CYCLE` (24-bit hex bitmask). `NTRY_PER_MESSAGE` behaves as in LEGACY (N>0 = N transmissions per entry, 0 = unlimited replay).
 
 ## B.6 Mode 4 — DOPPLER
 
@@ -874,24 +872,14 @@ def decode_short_packet(data: bytes):
 | 103 | 22 | GPS[1] Longitude | |
 | 125 | 21 | GPS[2] Latitude | |
 | 146 | 22 | GPS[2] Longitude | |
-| 168 | 1 | **Format version** | `0` = legacy uniform spacing; `1` = explicit per-position skip fields present (v2, 2026-06+) |
-| 169 | 5 | **skip[1]** | *(v2 only)* number of `delta_time_loc` steps GPS[1] sits **before** GPS[0]; range 1..31. Read only when version=1; legacy = implicit 1 |
-| 174 | 5 | **skip[2]** | *(v2 only)* number of `delta_time_loc` steps GPS[2] sits before GPS[1]; range 1..31. Read only when version=1; legacy = implicit 1 |
-| 179 | 5 | *(reserved)* | Zero-padded |
+| 168 | 16 | *(reserved)* | Zero-padded |
 | 184 | 8 | CRC8 | Argos LDA2 CRC8 over bits 0..183 |
 
 Header `000` is shared with Short Packet — receivers disambiguate by frame size (12 B LDK = Short, 24 B LDA2 = Long). GPS entries are stored **most recent first**. By default (version=0) the time of GPS[N] = timestamp - (N × delta_time_loc).
 
-> **v2 skip fields (firmware 2026-06+).** When the format-version bit (bit 168) = `1`, the
-> per-position skip fields replace the uniform-spacing assumption:
-> **date(GPS[i]) = date(GPS[i−1]) − skip[i] × delta_time_loc** (skip ≥ 1). This is emitted by
-> the no-fix TX policy modes **NO_TX / LAST_KNOWN** (`ARGOS_TX_NO_FIX_POLICY` / ARP36), which
-> drop the `0xFF` no-fix grid-fillers — so the remaining real positions can be non-uniformly
-> spaced (gaps where GPS failed). When version = `0` (the **EMPTY_POS** mode and all legacy
-> firmware) spacing is uniform (skip implicitly 1) and the frame is **byte-identical** to the
-> pre-2026-06 format, so existing decoders keep working unchanged. **Decoders SHOULD read bit
-> 168 and, if set, use skip[1]/skip[2] instead of the uniform −N×Δ rule.** See
-> [No-fix TX policy](#no-fix-tx-policy).
+> **Note.** The short-lived "v2 skip fields" extension (bit 168 format-version + per-position
+> skips, firmware 2026-06) was **removed 2026-07**: the frame is the plain legacy layout,
+> bits 168+ are always zero and dating is the uniform `−N×Δ` rule.
 
 ### Depth pile drainage
 
@@ -961,15 +949,8 @@ def decode_gnss_long_packet(data: bytes):
             result['gps'].append(None)
         else:
             result['gps'].append({'lat': decode_latitude(lat), 'lon': decode_longitude(lon)})
-    # v2 skip fields (firmware 2026-06+): pos is now at bit 168
-    version = extract(1)                              # bit 168: format version
-    result['format_version'] = version
-    if version == 1:
-        result['skip'] = [1, extract(5), extract(5)]  # skip[0] unused; skip[1], skip[2] (1..31)
-    else:
-        result['skip'] = [1, 1, 1]                    # legacy / EMPTY_POS: uniform spacing
-    # Per-entry time (most-recent-first), stepping back by delta_time_loc × skip:
-    #   date(GPS[0]) = base ; date(GPS[i]) = date(GPS[i-1]) - skip[i] * delta_time_loc
+    # Per-entry time (most-recent-first), uniform grid:
+    #   date(GPS[N]) = base - N * delta_time_loc
     return result
 ```
 

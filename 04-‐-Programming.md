@@ -307,7 +307,7 @@ The RSPB uses a **TPL5111 external timer** for ultra-low-power duty cycling (0 c
 | `BOOT_COUNTER_MODULO` | `PWP03` | Run every Nth boot (min: 2) |
 | `WAKEUP_PERIOD` | `PWP04` | TPL5111 wakeup interval in seconds (read-only, hardware) |
 
-**Effective duty cycle** = `WAKEUP_PERIOD` x `BOOT_COUNTER_MODULO`. Default: 6300s x 2 = **3.5 hours**.
+**Effective duty cycle** = `WAKEUP_PERIOD` x `BOOT_COUNTER_MODULO`. Default: 3600s x 2 = **2 hours**.
 
 The device runs when `BOOT_COUNTER % BOOT_COUNTER_MODULO == 0`, and powers down immediately on other boots. Applying a magnet during a modulo-skip overrides the skip (useful for configuration access).
 

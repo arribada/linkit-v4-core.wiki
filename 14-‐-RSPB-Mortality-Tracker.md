@@ -114,7 +114,7 @@ When battery is above `LB_THRESHOLD`:
 | GNSS_ACQ_TIMEOUT | GNP05 | 120s | **90s** | Max time for warm GPS fix |
 | GNSS_DYN_MODEL | GNP11 | 0 (portable) | **6** (airborne) | GPS motion model for birds |
 | GNSS_HACCFILT_THR | GNP21 | 5m | **10m** | Accept fix with this accuracy |
-| NTRY_PER_MESSAGE | ARP19 | 6 | **3** | Burst repetitions per data (same packet repeated N times) |
+| NTRY_PER_MESSAGE | ARP19 | 0 | **3** | Burst repetitions per data (same packet repeated N times; 0 = unlimited replay) |
 | ARGOS_RX_EN | ARP32 | 1 (on) | **0** | Satellite downlink (disabled to save power) |
 
 ## Mode 2: Low Battery
@@ -234,7 +234,7 @@ flash-persisted parameter.
        |                                            |
        v                                            v
   Add WAKEUP_PERIOD                            Add WAKEUP_PERIOD
-  (+ 6300 seconds)                             (+ 6300 seconds)
+  (+ 3600 seconds)                             (+ 3600 seconds)
        |                                            |
        v                                            v
   rtc->settime(1708451100)                     rtc->settime(1708457400)
@@ -279,7 +279,7 @@ drift but remain usable for pass prediction and timestamping.
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
 | LAST_KNOWN_RTC | PWP06 | Flash-persisted Unix timestamp. Updated on GNSS fix, PMU powerdown, and RTCW. Available on **all boards**. |
-| WAKEUP_PERIOD | PWP04 | TPL5111 period in seconds (~6300s). Added to LAST_KNOWN_RTC at boot. **RSPB only.** |
+| WAKEUP_PERIOD | PWP04 | TPL5111 period in seconds (~3600s, `build_rspb.sh` default). Added to LAST_KNOWN_RTC at boot. **RSPB only.** |
 | RTC_CURRENT_TIME | SYT01 | Live RTC value readable via STATR. |
 
 > **Note:** `LAST_KNOWN_RTC` is now persisted on **all board variants** (not just RSPB).
@@ -367,7 +367,7 @@ $O;STATR#010;SYT01=1708451100\r
 | SHUTDOWN_TIMER | PWP01 | UINT | 0-86400 | 0 | **600** | Safety timeout (seconds). Forces powerdown if session exceeds this. 0=disabled. |
 | BOOT_COUNTER | PWP02 | UINT | - | 0 | - | Read-only. Current boot count since last active cycle. |
 | BOOT_COUNTER_MODULO | PWP03 | UINT | 2-1000 | 2 | **4** | Run active cycle every N wakeups. Higher = less frequent = more battery savings. |
-| WAKEUP_PERIOD | PWP04 | UINT | - | 6300 | - | Read-only. TPL5111 wakeup period in seconds (~1h45 = 6300s). |
+| WAKEUP_PERIOD | PWP04 | UINT | - | 3600 | - | Writable (PWP04); compiled default via `build_rspb.sh`. TPL5111 wakeup period in seconds (~1h = 3600s); must match the resistor. |
 | SHUTDOWN_NTIME_SAT | PWP05 | UINT | 0-65535 | 0 | **3** | Number of satellite TX messages per normal session before powerdown. 0=disabled. |
 
 ## GNSS (GPS)
@@ -387,7 +387,9 @@ $O;STATR#010;SYT01=1708451100\r
 | Parameter | DTE Key | Type | Range | Default | RSPB | Description |
 |-----------|---------|------|-------|---------|------|-------------|
 | TR_NOM | ARP05 | UINT | 30-1200 | 60 | 60 | Normal mode: interval between TX messages (seconds). |
-| NTRY_PER_MESSAGE | ARP19 | UINT | 0-86400 | 6 | **3** | Number of times each message is repeated on air. |
+| NTRY_PER_MESSAGE | ARP19 | UINT | 0-86400 | 0 | **3** | Number of times each message is repeated on air (0 = unlimited replay in LEGACY/DUTY_CYCLE/PASS_PREDICTION). ⚠️ With **3** and one GPS entry per session, TX stops at 3 — below `SHUTDOWN_NTIME_SAT=5` — so the early TX-count powerdown never fires and the session runs to `SHUTDOWN_TIMER`. Set **0** to restore the pre-2026-07 behavior (replay until NTIME_SAT powerdown). |
+
+> **First-message gate exemption.** Unlike the turtle/LinkIt builds, RSPB is **exempt** from the "no TX until a valid GPS fix corrects the clock" gate: a boot-modulo session that fails to fix GPS still transmits its empty (0xFF) position + mortality/sensor packet (alive signal). The gate is compile-time `#ifndef BOARD_RSPB`.
 | ARGOS_RX_EN | ARP32 | BOOL | 0/1 | 1 | **0** | Enable satellite downlink (RX). Disable to save ~3.75 mAh/cycle. |
 
 ## Low Battery Mode

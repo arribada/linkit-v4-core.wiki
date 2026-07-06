@@ -156,7 +156,9 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | `DEBUG_LEVEL` | 3 | Debug verbosity (0 = off, 3 = trace). Compile-time gate on `DEBUG_*` macros. |
 | `CMAKE_BUILD_TYPE` | Debug | Debug or Release. Release defines `NDEBUG` and forces `g_debug_mode = NONE` at startup — see [Release build behaviour](#release-build-behaviour--debug-output-is-off-by-default). |
 | `EXTERNAL_WAKEUP` | (auto when `BOARD=RSPB`) | TPL5111 periodic wakeup timer support. |
-| `WAKEUP_PERIOD` | 6300 (RSPB) | TPL5111 wakeup interval in seconds (~1h45). Only effective with `EXTERNAL_WAKEUP=1`. |
+| `WAKEUP_PERIOD` | 3600 (RSPB, `build_rspb.sh`) | TPL5111 wakeup interval in seconds — **MUST match the board's TPL5111 timing resistor**. Sets the compiled default; still runtime-editable via DTE `PWP04`. Only effective with `EXTERNAL_WAKEUP=1`. |
+| `RSPB_VSENSORS_FLOOR` | 1 (RSPB, `build_rspb.sh`) | Keep VSENSORS powered whenever the nRF runs (never let the sensor-power refcount reach 0). The RSPB I²C pull-ups (R21/R24) live on VSENSORS, so cutting it kills the whole bus. Set 0 only to test whether the pull-ups actually depend on VSENSORS. |
+| `SMD_FLASH_HOLD` | OFF (RSPB, `build_rspb.sh`) | **TEST ONLY.** At boot, power the SMD (SAT_PWR_EN high, PA off, SAT_RESET high-Z) and park the nRF — no Argos TX, no I²C recovery — so the STM32WL can be flashed over SWD without the board resetting. Never ship. |
 
 ## Battery Chemistry Profiles
 
@@ -250,7 +252,7 @@ When `BOARD=RSPB`, these are automatically set:
 | Variable | Value | Description |
 |----------|-------|-------------|
 | `EXTERNAL_WAKEUP` | 1 | TPL5111 periodic wakeup timer |
-| `WAKEUP_PERIOD` | 6300 | Wakeup interval in seconds (1h45) |
+| `WAKEUP_PERIOD` | 3600 | Wakeup interval in seconds (~1h) — `build_rspb.sh` default; must match the TPL5111 resistor |
 | `ENABLE_THERMISTOR_SENSOR` | 1 | NTC thermistor enabled |
 | `ENABLE_MORTALITY_SENSOR` | 1 | Bird mortality detection |
 | `BATTERY_MONITOR_TYPE` | STC3117 | I2C fuel gauge |

@@ -85,7 +85,7 @@ PMU::powerdown()
   7. Boot counter check (BOOT_COUNTER_MODULO) → run or powerdown again
 ```
 
-**Important**: The TPL5111 cuts ALL power including the nRF52840. This is a true power-off, not a sleep mode. The `WAKEUP_PERIOD` parameter (default 6300s = 1.75h) controls the TPL5111 timer interval. The `BOOT_COUNTER_MODULO` parameter allows skipping boots to save battery (e.g., modulo=2 means TX every 2nd wakeup = every 3.5h).
+**Important**: The TPL5111 cuts ALL power including the nRF52840. This is a true power-off, not a sleep mode. The `WAKEUP_PERIOD` parameter (default 3600s = 1h, set via `build_rspb.sh`) controls the TPL5111 timer interval — it must match the fitted TPL5111 timing resistor. The `BOOT_COUNTER_MODULO` parameter allows skipping boots to save battery (e.g., modulo=2 means TX every 2nd wakeup = every 3.5h).
 
 ### When is powerdown() called?
 
@@ -411,14 +411,14 @@ The RSPB (Royal Society for the Protection of Birds) board is designed for bird 
 
 The RSPB uses a TPL5111 external timer for ultra-low-power duty cycling:
 
-1. TPL5111 wakes the device periodically (every `WAKEUP_PERIOD` seconds, default 6300s = 1h45)
+1. TPL5111 wakes the device periodically (every `WAKEUP_PERIOD` seconds, default 3600s = 1h)
 2. A **boot counter** increments at each wakeup (`PWP02`)
 3. The firmware checks `boot_counter % BOOT_COUNTER_MODULO` (`PWP03`)
    - Result **!= 0**: device powers down immediately (not its turn)
    - Result **== 0**: device runs its full operational cycle
 4. Applying a magnet during a modulo-skip overrides the skip (allows configuration access)
 
-**Effective duty cycle** = `WAKEUP_PERIOD` x `BOOT_COUNTER_MODULO` (default: 6300s x 2 = **3.5 hours**).
+**Effective duty cycle** = `WAKEUP_PERIOD` x `BOOT_COUNTER_MODULO` (default: 3600s x 2 = **2 hours**).
 
 ## Power Management
 
@@ -450,7 +450,7 @@ The RSPB implements a pseudo-RTC since it may lack a battery-backed RTC:
 | SHUTDOWN_TIMER | PWP01 | 0 | Max awake time per cycle in seconds (0 = no limit) |
 | BOOT_COUNTER | PWP02 | 0 | Current boot counter (read-only) |
 | BOOT_COUNTER_MODULO | PWP03 | 2 | Run every Nth boot |
-| WAKEUP_PERIOD | PWP04 | 6300 | TPL5111 wakeup interval in seconds (read-only, hardware) |
+| WAKEUP_PERIOD | PWP04 | 3600 | TPL5111 wakeup interval in seconds — writable via PWP04; compiled default set by `build_rspb.sh` (`WAKEUP_PERIOD`); MUST match the fitted TPL5111 resistor |
 | SHUTDOWN_NTIME_SAT | PWP05 | 0 | Number of Argos TX before auto-shutdown (0 = disabled) |
 | LAST_KNOWN_RTC | PWP06 | 0 | Persisted RTC for pseudo-RTC chain (read-only) |
 

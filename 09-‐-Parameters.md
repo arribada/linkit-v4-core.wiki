@@ -56,7 +56,7 @@ These parameters control how and when the device transmits to Argos satellites.
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
 | ARP05 | TR_NOM | 30-1200s | **60** | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
-| ARP19 | NTRY_PER_MESSAGE | 0-86400 | 0 (SB: 6) | **TX repetitions per message.** Number of times each message is repeated on-air within a single TX slot. Higher = better chance of satellite reception but more power. 0 means transmit once. Typical: 3-6 for field deployments. |
+| ARP19 | NTRY_PER_MESSAGE | 0-86400 | 0 | **TX repetitions per message.** Number of times each depth-pile entry (position/sensor message) is transmitted, one TX slot per repetition. In LEGACY/DUTY_CYCLE/PASS_PREDICTION: N>0 = exactly N transmissions (N sweeps of the depth pile) then the entry goes inert; **0 = unlimited replay** — the pile keeps cycling (A→B→C→A…) until newer fixes evict the entries. In SURFACING_BURST: 0 = transmit once per fix. Typical: 3-6 to bound airtime and power. |
 | ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** Written to SMD via SPI at every boot (RAM-only register, not persisted in flash). Automatically skipped (set to 0) on the first TX after surfacing from underwater. 5s is safe for most conditions. |
 | ARP30 | ARGOS_TIME_SYNC_BURST_EN | BOOL | true | **Time-synchronized burst mode.** When enabled, the device aligns TX to Argos time slots for better satellite detection probability. Should be enabled for production deployments. |
 | ARP31 | ARGOS_TX_JITTER_EN | BOOL | true | **TX jitter.** Adds small random timing offset to prevent collisions when multiple devices transmit simultaneously. Should be enabled when deploying multiple trackers. |
@@ -89,12 +89,13 @@ These parameters control how and when the device transmits to Argos satellites.
 |-----|------|-------|---------|-------------|
 | ARP18 | DUTY_CYCLE | 0-16777215 | 0 | **24-bit duty cycle mask** (one bit per hour, bit 0 = midnight UTC). Only used when ARGOS_MODE=DUTY_CYCLE. Each set bit enables TX during that hour. Example: `0x0F0F0F` = TX during hours 0-3, 8-11, 16-19. |
 
-## No-Fix TX Policy
+## Firmware upgrade note (config version 0x1F, 2026-07)
 
-| Key | Name | Values | Default | Description |
-|-----|------|--------|---------|-------------|
-| ARP36 | ARGOS_TX_NO_FIX_POLICY | 0,1,2 | 0 (NO_TX) | **What to transmit when a cycle has no fresh GPS fix** (LEGACY / DUTY_CYCLE / PASS_PREDICTION only). **0 = NO_TX**: no message — real fixes are still sent `NTRY_PER_MESSAGE` times then go silent (no infinite replay, no `0xFF` heartbeat); restores the pre-v4 "no fix → no message" behavior. **1 = LAST_KNOWN**: keep re-sending the last known good position while younger than `ARGOS_LAST_KNOWN_MAX_AGE_S` (ARP37); older → silent. **2 = EMPTY_POS**: legacy v4 behavior — cache a `0xFF` "alive" heartbeat + replay history indefinitely. `SURFACING_BURST` / `HAULED` are unaffected (own cascade / `HAULED_GNSS_STRAT`). See [Satellite Communication → No-fix TX policy](11-%E2%80%90-Satellite-Communication#no-fix-tx-policy). |
-| ARP37 | ARGOS_LAST_KNOWN_MAX_AGE_S | 0-4294967295 | 86400 | **Max age (seconds) of the last-known position** re-sent in LAST_KNOWN (ARP36=1). A position older than this is dropped → behaves as NO_TX. Default 24 h. Distinct from `GNSS_REUSE_FIX_MAX_AGE_S` (GNP50, hauled REUSE_LAST). |
+Upgrading to a 2026-07+ build (ARP36/ARP37 removed from the serialized config set) bumps the config version: on first boot the device keeps `ARGOS_DECID`/`ARGOS_HEXID` and **resets every other parameter to factory defaults** — re-provision after flashing. (Required: the June builds serialized ARP36/37 without a version bump, so silent config misalignment was possible on any cross-generation upgrade.)
+
+## No-Fix Behavior
+
+v3 behavior (no parameter): in LEGACY / DUTY_CYCLE / PASS_PREDICTION, a no-fix GPS cycle caches a `NO_FIX` heartbeat entry, transmitted as a `0xFF`-position packet ("alive" signal + `delta_time_loc` grid filler). Repetitions (heartbeats included) are governed by `NTRY_PER_MESSAGE` (ARP19). *(The former `ARGOS_TX_NO_FIX_POLICY`/ARP36 and `ARGOS_LAST_KNOWN_MAX_AGE_S`/ARP37 params existed only 2026-06 → 2026-07 and were removed; slots 223/224 are reserved.)* See [Satellite Communication → No-fix behavior](11-%E2%80%90-Satellite-Communication#no-fix-behavior-v3-heartbeat).
 
 ---
 
@@ -489,7 +490,7 @@ Requires `ENABLE_MORTALITY_SENSOR` at build time (auto-enabled on RSPB). Combine
 | Key | Name | Default | Availability | Description |
 |-----|------|---------|--------------|-------------|
 | PWP01 | SHUTDOWN_TIMER | 0 | RSPB only | **Safety shutdown timer (seconds).** Maximum time the device stays awake per cycle. When this timer expires, the device powers down regardless of what it's doing. 0 = disabled. **RSPB recommended: 600s (10 min).** Prevents stuck sessions from draining the battery. |
-| PWP03 | BOOT_COUNTER_MODULO | 2 | RSPB only | **Active cycle frequency.** The device runs an active cycle (GNSS + TX) every Nth TPL5111 wakeup. Intermediate wakeups just increment the counter and power off (~50ms). **Effective cycle period = WAKEUP_PERIOD × BOOT_COUNTER_MODULO.** With default 6300s × 2 = 3.5h. RSPB typical: 4 (~7h) or 5 (~8.75h). |
+| PWP03 | BOOT_COUNTER_MODULO | 2 | RSPB only | **Active cycle frequency.** The device runs an active cycle (GNSS + TX) every Nth TPL5111 wakeup. Intermediate wakeups just increment the counter and power off (~50ms). **Effective cycle period = WAKEUP_PERIOD × BOOT_COUNTER_MODULO.** With default 3600s × 2 = 2h. RSPB typical: 4 (~7h) or 5 (~8.75h). |
 | PWP05 | SHUTDOWN_NTIME_SAT | 0 | All boards | **TX count before powerdown.** After sending this many satellite messages, the device calls `PMU::powerdown()`. 0 = disabled (only SHUTDOWN_TIMER controls session end). RSPB typical: 3-5. **Powerdown semantics depend on the board:** on RSPB, `MCU_DONE` is pulsed so the TPL5111 cuts VSYS (true power-off). On LinkIt V4 (SMD/KIM/LoRa), `PSEUDO_POWER_OFF` triggers a soft reset via `GPREGRET` — the device reboots into the pseudo power-off path and waits for reed switch re-engagement before starting another session. |
 | PWP06 | LAST_KNOWN_RTC | 0 | All boards | **Flash-persisted RTC (read-only).** Updated on every GNSS session power-off, PMU powerdown, and RTCW command. On RSPB: used by the pseudo-RTC chain (`last_rtc + WAKEUP_PERIOD`). On LinkIt V4: restored directly at boot to enable MGA-ANO GNSS assistance and faster TTFF. |
 
@@ -498,7 +499,7 @@ Requires `ENABLE_MORTALITY_SENSOR` at build time (auto-enabled on RSPB). Combine
 | Key | Name | Availability | Description |
 |-----|------|--------------|-------------|
 | PWP02 | BOOT_COUNTER | RSPB only | Current boot counter value since last active cycle |
-| PWP04 | WAKEUP_PERIOD | RSPB only | TPL5111 hardware wakeup period (~6300s = 1h45m) |
+| PWP04 | WAKEUP_PERIOD | RSPB only | TPL5111 wakeup period in seconds. **Writable** (PWP04); compiled default `3600` via `build_rspb.sh` (`WAKEUP_PERIOD`). MUST match the fitted TPL5111 timing resistor — the firmware uses it to advance the pseudo-RTC between wakeups. |
 
 ---
 

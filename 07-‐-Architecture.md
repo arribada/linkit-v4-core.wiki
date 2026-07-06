@@ -255,7 +255,7 @@ Extends Service for sensor-based services. Handles periodic sensor reading, samp
 
 | Service | File | Purpose | Key Params |
 |---------|------|---------|------------|
-| ARGOSTxService | core/services/argos_tx_service.hpp | Argos satellite TX with pass prediction. Modes: OFF, PASS_PREDICTION, LEGACY, DUTY_CYCLE, DOPPLER | ARGOS_MODE, TR_NOM, NTRY_PER_MESSAGE, DUTY_CYCLE, ARGOS_DEPTH_PILE |
+| ARGOSTxService | core/services/argos_tx_service.hpp | Argos satellite TX with pass prediction. Modes: OFF, PASS_PREDICTION, LEGACY, DUTY_CYCLE, DOPPLER, SURFACING_BURST | ARGOS_MODE, TR_NOM, NTRY_PER_MESSAGE, DUTY_CYCLE, ARGOS_DEPTH_PILE |
 | ARGOSRxService | core/services/argos_rx_service.hpp | Receives AOP updates from Argos downlink | ARGOS_RX_EN, ARGOS_RX_MAX_WINDOW, ARGOS_RX_AOP_UPDATE_PERIOD |
 | GPSService | core/services/gps_service.hpp | GNSS acquisition with filtering and dynamic models. Cold start retry, AssistNow, HDOP/HACC filtering | GNSS_EN, GNSS_ACQ_TIMEOUT, GNSS_FIX_MODE, GNSS_DYN_MODEL |
 | LoRaTxService | core/services/lora_tx_service.hpp | LoRa RAK3172 TX service. Compact binary packets over LoRaWAN (OTAA/ABP) | LRP01-LRP15 |
