@@ -103,8 +103,8 @@ The Argos mode (`ARP01`) determines how and when satellite transmissions are sch
 | ARGOS_MODE | ARP01 | 2 | Mode selector (0-5) |
 | ARGOS_TCXO_WARMUP_TIME | ARP35 | 5 | Crystal warmup before TX (seconds). Skipped on 1st TX after surfacing in SURFACING_BURST. |
 | ARGOS_TX_JITTER_EN | ARP31 | true | Random ±5 s jitter to avoid satellite collisions |
-| ARGOS_RX_EN | ARP32 | true | Enable Kineis AOP downlink reception |
-| ARGOS_RX_MAX_WINDOW | ARP33 | 900 | RX window duration (s) |
+| ARGOS_RX_EN | ARP32 | true | Kineis AOP downlink reception — **not implemented on KIM2/SMD builds** (RX service never started); no effect, **keep 0**. AOP goes in via `PASPW`. |
+| ARGOS_RX_MAX_WINDOW | ARP33 | 900 | RX window duration (s) — inert, see ARP32 |
 | ARGOS_ADAPTIVE_MODULATION | ARP54 | false | Auto-select modulation per packet type (VLDA4/LDK/LDA2) |
 | ARGOS_RADIOCONF_LDK | ARP51 | (factory) | Per-modulation radio config (SMD only) |
 | ARGOS_RADIOCONF_LDA2 | ARP52 | (factory) | Per-modulation radio config (SMD only) |
@@ -131,6 +131,30 @@ PASS_PREDICTION with no satellite pass found (or no known position) goes **silen
 **Dates.** A [Long packet](#f4--long-packet-gnss-multi-fix) carries up to 3 positions with a single base timestamp + `delta_time_loc`; decoders date them on the uniform grid `date(GPS[N]) = base − N × delta_time_loc`. The `0xFF` fillers preserve that grid for GPS cycles that RUN and fail. Cycles that never run (underwater gate, GPS cooldown, NTRY backoff) leave undated gaps — same limitation as v3.
 
 > **History.** The configurable no-fix policy (`ARGOS_TX_NO_FIX_POLICY`/ARP36 + `ARGOS_LAST_KNOWN_MAX_AGE_S`/ARP37) and the "v2 skip fields" packet extension existed only 2026-06 → 2026-07 and were removed; slots 223/224 are reserved again.
+
+## BLIND MAC profile (module-owned retransmission)
+
+*New 2026-07 (config version 0x20): `ARGOS_BLIND_EN` (ARP44), `ARGOS_BLIND_RETX_NB` (ARP45), `ARGOS_BLIND_RETX_PERIOD_S` (ARP46).*
+
+By default the firmware loads the Kineis **BASIC** KMAC profile: one message on air per TX command, the nRF paces every repetition. With `ARGOS_BLIND_EN=1` the driver loads the **BLIND** profile instead: for each TX command the **module itself** airs `retx_nb` copies spaced `retx_period_s` seconds apart, then reports a single `+TX` when the whole burst completes. Redundancy against missed satellite passes no longer costs an nRF wake-up per copy.
+
+| | BASIC (default) | BLIND |
+|---|---|---|
+| Copies on air per TX command | 1 | `ARGOS_BLIND_RETX_NB` (1-127, default 4) |
+| Spacing within the burst | — | `ARGOS_BLIND_RETX_PERIOD_S` (60-65535 s, default 60) |
+| Paced by | nRF (`TR_NOM`, `NTRY_PER_MESSAGE`) | module (KMAC BLIND context) |
+| `+TX` reported | per message | once, at end of burst |
+
+Implementation notes:
+
+- **Transports**: KIM2 (`AT+KMAC=2` with a packed `KNS_MAC_BLIND_usrCfg_t` context) and SMD (`load_kmac_profil(2)`, **both UART and SPI**). If the module firmware rejects profile 2, the driver logs a warning and **falls back to BASIC** — pre-BLIND module firmware keeps working unchanged.
+- **`retx_nb` clamp**: the drivers clamp to **1..127** (the field is an int8 on the module side).
+- **Mode gating**: BLIND is **force-disabled when the *effective* mode** (after low-battery / zone / HAULED override) **is SURFACING_BURST or DOPPLER** — those modes run their own nRF-paced burst, and a module-owned retransmission would double-transmit. `ARGOS_BLIND_EN` therefore only takes effect in LEGACY / DUTY_CYCLE / PASS_PREDICTION (including HAULED overrides resolving to those).
+- **`NTRY_PER_MESSAGE` unchanged**: ARP19 still counts *blind sequences* per depth-pile entry on the nRF side; ARP45 counts *copies inside one burst*. Total airings per entry = `NTRY_PER_MESSAGE × retx_nb`.
+- **Airtime accounting**: each completing burst adds `retx_nb` (not 1) to the session TX count — `SHUTDOWN_NTIME_SAT` (PWP05) and the [rolling rate limiter](#e4-rolling-rate-limiter--applies-to-all-tx-rlp01rlp03) bound **actual airtime**, so their budgets are consumed ×`retx_nb` per logical TX. Size them accordingly (e.g. PWP05=12 with ARP45=4 → powerdown after 3 bursts).
+- **Safety timeout**: the TX service extends its per-TX watchdog by `retx_nb × retx_period_s`, **capped at 2 h** — keep the product under 2 hours or the burst gets cancelled mid-flight.
+
+Parameter reference: [09 — Parameters → BLIND MAC Profile](09-%E2%80%90-Parameters#blind-mac-profile-module-owned-retransmission).
 
 ## B.2 Mode 0 — OFF
 
@@ -242,6 +266,8 @@ Minimal 3-byte packets. No GPS data — Kineis estimates position from Doppler f
 ```
 
 **Ignored**: `GNSS_EN`, `ARGOS_DEPTH_PILE`, `NTRY_PER_MESSAGE`, `DLOC_ARG_NOM` (no GPS data).
+
+**Used**: messages within a sequence follow the progressive Doppler-phase intervals (`SURFACING_BURST_INIT_S`/`STEP_S`/`MAX_S`, ARP40-42); `SURFACING_BURST_MAX_MSG` (ARP43) ends the sequence, then `TR_NOM` pauses before the next one. ⚠️ **Never deploy DOPPLER with ARP43=0** — 0 = unlimited, the sequence never ends and the device transmits continuously until the battery dies. `ARGOS_BLIND_EN` (ARP44) is force-disabled in this mode.
 
 ### Use case
 

@@ -18,6 +18,23 @@ legacy keys; provisioning tools should map them to the active equivalents.
 
 ---
 
+## Deployment configuration rules
+
+⚠️ Hard rules learned from field incidents — violating any of these bricks, silences, or drains a deployed device:
+
+| Rule | Why |
+|------|-----|
+| **LinkIt V4: keep `SHUTDOWN_NTIME_SAT` (PWP05) = 0** | On LinkIt, powerdown is a *pseudo power-off*: the device soft-resets and waits for a **reed-switch swipe** before starting another session. A sealed animal at sea never gets one — the tracker stays dormant until physically recovered. Only RSPB (TPL5111 timer re-wakes it) should use PWP05 > 0. |
+| **RSPB: set `SHUTDOWN_TIMER` (PWP01) > 0** (recommended 600) | The TPL5111 only *wakes* the board; power stays on until the firmware pulses `MCU_DONE`. A stuck session (GPS stall, wedged bus) with PWP01=0 never powers down → battery death. |
+| **RSPB: `NTRY_PER_MESSAGE` (ARP19) = 0 recommended** | A finite N *below* `SHUTDOWN_NTIME_SAT` (e.g. 3 < 5) makes the depth pile go inert before the TX-count powerdown fires — the session then idles until `SHUTDOWN_TIMER`. 0 = replay until the NTIME_SAT powerdown. If a finite N is needed, keep N ≥ SHUTDOWN_NTIME_SAT. |
+| **DUTY_CYCLE mode: never `DUTY_CYCLE` (ARP18) = 0x000000** | An all-zero hour mask enables no TX hour at all — the device never transmits. |
+| **DOPPLER mode: never `SURFACING_BURST_MAX_MSG` (ARP43) = 0** | ARP43 also bounds the Doppler sequence in DOPPLER mode; 0 = unlimited → continuous Doppler TX until the battery dies. |
+| **Keep `ARGOS_RX_EN` (ARP32) = 0** | Argos downlink RX is **not implemented** on current KIM2/SMD builds (the RX service is never started). Keep configs honest; upload AOP via `PASPW` instead. |
+| **BLIND on: size airtime budgets ×retx_nb** | With `ARGOS_BLIND_EN=1` every logical TX airs `ARGOS_BLIND_RETX_NB` copies, and `SHUTDOWN_NTIME_SAT` + the rolling rate limiter count **all copies**. See [BLIND MAC Profile](#blind-mac-profile-module-owned-retransmission). |
+| **Re-provision after flashing across a config-version bump** | The device keeps only `ARGOS_DECID`/`ARGOS_HEXID` and factory-resets everything else — see [Firmware upgrade note](#firmware-upgrade-note-config-versions-0x1f--0x20-2026-07). **Never OTA-update deployed animals across a bump.** |
+
+---
+
 # Identity & Device Info
 
 These parameters identify the device and its Argos credentials.
@@ -87,11 +104,32 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
-| ARP18 | DUTY_CYCLE | 0-16777215 | 0 | **24-bit duty cycle mask** (one bit per hour, bit 0 = midnight UTC). Only used when ARGOS_MODE=DUTY_CYCLE. Each set bit enables TX during that hour. Example: `0x0F0F0F` = TX during hours 0-3, 8-11, 16-19. |
+| ARP18 | DUTY_CYCLE | 0-16777215 | 0 | **24-bit duty cycle mask** (one bit per hour, bit 0 = midnight UTC). Only used when ARGOS_MODE=DUTY_CYCLE. Each set bit enables TX during that hour. Example: `0x0F0F0F` = TX during hours 0-3, 8-11, 16-19. ⚠️ **Never deploy DUTY_CYCLE mode with an all-zero mask** — no hour enabled = the device never transmits. |
 
-## Firmware upgrade note (config version 0x1F, 2026-07)
+## BLIND MAC Profile (module-owned retransmission)
 
-Upgrading to a 2026-07+ build (ARP36/ARP37 removed from the serialized config set) bumps the config version: on first boot the device keeps `ARGOS_DECID`/`ARGOS_HEXID` and **resets every other parameter to factory defaults** — re-provision after flashing. (Required: the June builds serialized ARP36/37 without a version bump, so silent config misalignment was possible on any cross-generation upgrade.)
+Kineis KMAC **BLIND** profile (2026-07, config version 0x20): the satellite module itself retransmits each message `ARGOS_BLIND_RETX_NB` times, `ARGOS_BLIND_RETX_PERIOD_S` seconds apart, and reports a single `+TX` at the end of the whole burst. The nRF keeps pacing the *sequences* (`NTRY_PER_MESSAGE` = number of blind sequences per entry, `TR_NOM` = interval between sequences); the module owns the *copies within a burst*. Supported on KIM2 (`AT+KMAC=2`) and SMD (KMAC profile 2, UART and SPI transports); if the module firmware rejects the BLIND profile, the driver logs a warning and falls back to BASIC (single TX per command).
+
+| Key | Name | Type | Range | Default | Description |
+|-----|------|------|-------|---------|-------------|
+| ARP44 | ARGOS_BLIND_EN | BOOL | 0/1 | false | **Enable the BLIND MAC profile.** false = BASIC (nRF-paced single TX — pre-2026-07 behavior, unchanged). Global: applies to NORMAL/LB/Zone/HAULED regimes alike. **Force-disabled when the effective mode is SURFACING_BURST or DOPPLER** (those run their own nRF-paced burst; a module-owned retx would double-transmit). |
+| ARP45 | ARGOS_BLIND_RETX_NB | UINT | 1-127 | 4 | **Module retransmissions per blind burst.** Clamped to 1..127 in the drivers (int8 on the module side). |
+| ARP46 | ARGOS_BLIND_RETX_PERIOD_S | UINT | 60-65535 | 60 | **Seconds between the module's retransmissions** within a burst (module minimum 60 s). Distinct from TR_NOM, which spaces the blind *sequences*. |
+
+**Airtime accounting.** Every completed blind burst counts as `ARGOS_BLIND_RETX_NB` transmissions against `SHUTDOWN_NTIME_SAT` (PWP05) and the [rolling TX rate limiter](#rolling-tx-rate-limiter-plan-1-step-2) — those budgets bound *actual airtime*, not logical TX commands. Example: PWP05=12 with ARP45=4 powers down after **3** blind bursts. Size the budgets ×retx_nb.
+
+**Burst duration.** Keep `ARP45 × ARP46` under 2 hours: the TX service extends its safety timeout by the burst duration, capped at 2 h — a longer burst would be cancelled mid-flight.
+
+See [11 — Satellite Communication → BLIND MAC profile](11-%E2%80%90-Satellite-Communication#blind-mac-profile-module-owned-retransmission) for the behavior details.
+
+## Firmware upgrade note (config versions 0x1F / 0x20, 2026-07)
+
+Current config version: **0x20** (`0x1c07e800 | 0x20`, `config_store.hpp`). Two bumps in 2026-07:
+
+- **0x1F**: ARP36/ARP37 (`ARGOS_TX_NO_FIX_POLICY` / `ARGOS_LAST_KNOWN_MAX_AGE_S`) removed from the serialized config set — slots 223/224 back to reserved. (Required: the June builds serialized ARP36/37 *without* a version bump, so sequential deserialization could silently misalign every param after slot 222 on a cross-generation upgrade.)
+- **0x20**: added the BLIND MAC profile params `ARGOS_BLIND_EN`/`ARGOS_BLIND_RETX_NB`/`ARGOS_BLIND_RETX_PERIOD_S` (ARP44/45/46, slots 243-245).
+
+**Consequence of flashing across a config-version bump:** on first boot the device keeps **only** `ARGOS_DECID`/`ARGOS_HEXID` and **resets every other parameter to factory defaults**. Full **re-provisioning over BLE is required after flashing**. **Never OTA-update deployed animals across a version bump** — they would come back up on factory parameters with no way to re-provision them in the field.
 
 ## No-Fix Behavior
 
@@ -105,7 +143,7 @@ The device can receive downlink data from Argos satellites to update orbital pre
 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
-| ARP32 | ARGOS_RX_EN | BOOL | true | **Enable Argos downlink reception.** When enabled, the device listens for AOP updates after each TX session. Receiving AOP data keeps pass predictions accurate. **Disable to save power** (~3.75 mAh per RX window) — recommended for RSPB and battery-constrained deployments where AOP can be uploaded manually via pylinkit. |
+| ARP32 | ARGOS_RX_EN | BOOL | true | **Enable Argos downlink reception.** ⚠️ **Downlink RX is not implemented in current KIM2/SMD builds** — the Argos RX service is never started, so this parameter has no effect on the hardware. **Keep 0 in deployment configs** so they reflect reality; AOP updates are uploaded via `PASPW` (pylinkit) instead. (Historical parameter from the upstream ARTIC R2 firmware, where RX cost ~3.75 mAh per window.) |
 | ARP33 | ARGOS_RX_MAX_WINDOW | 1-MAX | 900 | **Maximum RX window duration (seconds).** How long the device listens for a satellite downlink after TX. 900s = 15 minutes. Longer windows increase AOP update probability but consume more power. |
 | ARP34 | ARGOS_RX_AOP_UPDATE_PERIOD | 0-MAX | 90 | **Minimum time between AOP updates (seconds).** Prevents redundant AOP processing if multiple downlinks are received in quick succession. |
 

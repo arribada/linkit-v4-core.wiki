@@ -131,6 +131,8 @@ LinkIt V4 boards expose a USB CDC serial port when connected via USB. You can us
 
 Parameters are read and written using DTE commands. The most common parameters:
 
+> ⚠️ Before sealing a device, check the [deployment configuration rules](09-%E2%80%90-Parameters#deployment-configuration-rules) — a handful of parameter combinations can silence or drain a deployed tracker. Also note: flashing firmware across a config-version bump **factory-resets all parameters except the Argos IDs** — re-provision over BLE afterwards.
+
 ## GPS
 
 | Parameter | Key | Description | Typical Value |

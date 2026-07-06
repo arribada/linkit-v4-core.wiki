@@ -114,8 +114,8 @@ When battery is above `LB_THRESHOLD`:
 | GNSS_ACQ_TIMEOUT | GNP05 | 120s | **90s** | Max time for warm GPS fix |
 | GNSS_DYN_MODEL | GNP11 | 0 (portable) | **6** (airborne) | GPS motion model for birds |
 | GNSS_HACCFILT_THR | GNP21 | 5m | **10m** | Accept fix with this accuracy |
-| NTRY_PER_MESSAGE | ARP19 | 0 | **3** | Burst repetitions per data (same packet repeated N times; 0 = unlimited replay) |
-| ARGOS_RX_EN | ARP32 | 1 (on) | **0** | Satellite downlink (disabled to save power) |
+| NTRY_PER_MESSAGE | ARP19 | 0 | **0** | Burst repetitions per data. **0 recommended** = unlimited replay until the SHUTDOWN_NTIME_SAT powerdown (a finite N < NTIME_SAT stalls the session until SHUTDOWN_TIMER) |
+| ARGOS_RX_EN | ARP32 | 1 (on) | **0** | Satellite downlink — not implemented on SMD builds; keep 0 |
 
 ## Mode 2: Low Battery
 
@@ -387,10 +387,10 @@ $O;STATR#010;SYT01=1708451100\r
 | Parameter | DTE Key | Type | Range | Default | RSPB | Description |
 |-----------|---------|------|-------|---------|------|-------------|
 | TR_NOM | ARP05 | UINT | 30-1200 | 60 | 60 | Normal mode: interval between TX messages (seconds). |
-| NTRY_PER_MESSAGE | ARP19 | UINT | 0-86400 | 0 | **3** | Number of times each message is repeated on air (0 = unlimited replay in LEGACY/DUTY_CYCLE/PASS_PREDICTION). ⚠️ With **3** and one GPS entry per session, TX stops at 3 — below `SHUTDOWN_NTIME_SAT=5` — so the early TX-count powerdown never fires and the session runs to `SHUTDOWN_TIMER`. Set **0** to restore the pre-2026-07 behavior (replay until NTIME_SAT powerdown). |
+| NTRY_PER_MESSAGE | ARP19 | UINT | 0-86400 | 0 | **0** | Number of times each message is repeated on air (0 = unlimited replay in LEGACY/DUTY_CYCLE/PASS_PREDICTION). **RSPB recommended: 0** — replay until the `SHUTDOWN_NTIME_SAT` powerdown fires. ⚠️ A finite N *below* `SHUTDOWN_NTIME_SAT` (e.g. 3 < 5) goes inert before the TX-count powerdown, so the session idles until `SHUTDOWN_TIMER`; if a finite N is needed, keep N ≥ SHUTDOWN_NTIME_SAT. |
+| ARGOS_RX_EN | ARP32 | BOOL | 0/1 | 1 | **0** | Satellite downlink (RX) — **not implemented on SMD builds** (RX service never started); keep **0**. |
 
 > **First-message gate exemption.** Unlike the turtle/LinkIt builds, RSPB is **exempt** from the "no TX until a valid GPS fix corrects the clock" gate: a boot-modulo session that fails to fix GPS still transmits its empty (0xFF) position + mortality/sensor packet (alive signal). The gate is compile-time `#ifndef BOARD_RSPB`.
-| ARGOS_RX_EN | ARP32 | BOOL | 0/1 | 1 | **0** | Enable satellite downlink (RX). Disable to save ~3.75 mAh/cycle. |
 
 ## Low Battery Mode
 

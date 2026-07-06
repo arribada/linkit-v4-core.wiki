@@ -118,13 +118,17 @@ PARMW LRP09 0           # LORA_CLASS = 0 (Class A)
 PARMW ARP01 5           # ARGOS_MODE = SURFACING_BURST
 
 # === Burst timing ===
-PARMW ARP41 5           # SURFACING_BURST_INIT_S = 5s (first status after 5s)
-PARMW ARP42 10          # SURFACING_BURST_STEP_S = 10s (progressive interval)
-PARMW ARP43 60          # SURFACING_BURST_MAX_S = 60s (cap)
-PARMW ARP44 0           # SURFACING_BURST_MAX_MSG = 0 (unlimited status bursts)
+PARMW ARP40 5           # SURFACING_BURST_INIT_S = 5s (first status after 5s)
+PARMW ARP41 10          # SURFACING_BURST_STEP_S = 10s (progressive interval)
+PARMW ARP42 60          # SURFACING_BURST_MAX_S = 60s (cap)
+PARMW ARP43 0           # SURFACING_BURST_MAX_MSG = 0 (unlimited status bursts —
+                        #  OK in SURFACING_BURST; NEVER 0 in DOPPLER mode)
 
-# === Include sensors in TX ===
-PARMW ARP46 1           # SENSOR_TX_ENABLE = true (GPS + AXL + sensors in one packet)
+# === Include sensors in TX (per-sensor TX aggregation) ===
+# There is no global SENSOR_TX_ENABLE param — each sensor has its own
+# *_ENABLE_TX_MODE (0=OFF 1=ONESHOT 2=MEAN 3=MEDIAN):
+PARMW AXP05 1           # AXL_SENSOR_ENABLE_TX_MODE = ONESHOT (AXL in TX packet)
+                        # (pressure PRP04, thermistor THP06, sea-temp STP04, ...)
 
 # === Nominal TX interval (after GNSS fix acquired) ===
 PARMW ARP05 120         # TR_NOM = 120s (TX every 2 min when surfaced with GPS)

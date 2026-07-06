@@ -80,9 +80,11 @@ Only needed for new enum types. Standard types (UINT, FLOAT, BOOLEAN, TEXT) are 
 Add the default to `default_params[]` at the correct position. **Bump the config version** to force factory reset on existing devices:
 
 ```cpp
-static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x15;
-//                                                   was 0x14 ────────────^
+static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x20;
+//                                                   was 0x1F ────────────^
 ```
+
+The forced reset keeps **only** `ARGOS_DECID`/`ARGOS_HEXID`; every other parameter returns to factory defaults, so devices must be **re-provisioned (BLE) after flashing** across the bump — never OTA deployed devices across one. Skipping the bump when the serialized set changes is worse: sequential deserialization silently misaligns every following slot (this happened with ARP36/37 in 2026-06).
 
 ## Step 5: Add Serializer/Deserializer (`core/configuration/config_store_fs.hpp`)
 

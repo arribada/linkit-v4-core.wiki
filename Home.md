@@ -8,7 +8,7 @@ LinKit v4 Core is a multi-sensor wildlife tracker firmware running on nRF52840 (
 
 - **GNSS** — u-blox M10Q GPS with AssistNow Online/Offline, configurable dynamic models, HDOP/HACC filtering, deep-idle mode (GNP52) for ~10 µA continuous backup
 - Optional communication:
-  - **Argos Satellite TX/RX** — pass prediction, legacy, duty cycle, Doppler, SURFACING_BURST modes. KIM2 (CLS) and SMD (Arribada, A+ protocol) modules
+  - **Argos Satellite TX/RX** — pass prediction, legacy, duty cycle, Doppler, SURFACING_BURST modes. KIM2 (CLS) and SMD (Arribada, A+ protocol) modules. Optional **BLIND MAC profile** (ARP44-46): module-owned retransmission bursts
   - **LoRaWAN** — RAK3172-SiP (Semtech SX1262), OTAA/ABP, EU868 (+ other bands), Class A/B/C
 - Optional sensors: pressure (LPS28DFW), accelerometer (BMA400), thermistor (NTC), ambient light (LTR-303), pH (OEM), sea-temp (RTD/TSYS01), CDT, camera trigger
 - **Underwater Detection** — Saltwater switch (SWS analog with auto-calibration, 5-level surface detection, 12 safety mechanisms)
