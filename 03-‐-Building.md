@@ -143,7 +143,7 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | `SMDSAT_AUTOFALLBACK_ENABLED` | 1 (auto when `ARGOS_SMD=ON`) | Compile the FAST/SAFE timing autofallback machinery (consecutive-error counter, trust window, SMP00 persistence). Always ON in shipping builds — turn OFF only for SMD bring-up/RF lab work that needs deterministic FAST timings without runtime degradation. |
 | `SMDSAT_USE_SAFE_TIMINGS` | 0 | Force-start in SAFE timings on next boot. Useful for debug — operator can flash a build that ignores the FAST values entirely. Persistent SMP00 still wins if it says SAFE. |
 | `LORA_RAK3172` | OFF | Use RAK3172-SiP LoRa module instead of Argos satellite. Mutually exclusive with `ARGOS_SMD`. |
-| `LORA_DCS_ENABLE` | ON | Enforce LoRaWAN duty-cycle on the RAK3172 (`AT+DCS=1`) per ETSI EN 300 220 (EU868: 1 % / 0.1 % / 10 % per sub-band). **Turning OFF is legal only for shielded RF bench testing — never in production EU deployment.** |
+| `LORA_DCS_ENABLE` | `ON` in CMake, but **`OFF` as shipped by `build_linkitv4_lora.sh`** | Enforce LoRaWAN duty-cycle on the RAK3172 (`AT+DCS=1`) per ETSI EN 300 220. ⚠️ The effective default depends on **which script you run** — see [LoRa duty cycle: what actually ships](#lora-duty-cycle-what-actually-ships). |
 | `LORA_POWER_OFF_UNDERWATER` | OFF | On every dive event, cut `SAT_PWR_EN` to 0 V (module 0 µA, ~2 s full boot on next surface). Default OFF keeps Stop2 standby (~1.7 µA, ~10 ms wake) for short turtle surfacings. Turn ON only when surfacing duration is reliably > 10 s. |
 | `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor backend: `ANALOG` (nRF SAADC + voltage divider), `FAKE` (always 4.1 V), `STC3117` (I²C fuel gauge). Discharge profile selected via `BATTERY_CHEMISTRY` (ANALOG only). |
 | `BATTERY_CHEMISTRY` | `BATT_CHEM_NCR18650_3100_3400` (cmake), `BATT_CHEM_LS17500_2P` (SMD/LoRa build scripts) | Battery cell chemistry / discharge profile (ANALOG monitor only). See [Battery Chemistry Profiles](#battery-chemistry-profiles). |
@@ -153,6 +153,7 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | `BUZZER_ENABLE` | 0 | Enable buzzer on `GPIO_EXT_GPIO5`. Mutually exclusive with `CAM_ENABLE`. |
 | `ENABLE_SWS_LOG` | 0 | Compile the persistent SWS flash logger (`SWSLogEntry` written to LFS on every `detector_state()` call). Adds ~1 KB Flash + ~50 bytes RAM. Required for post-deployment analysis of SWS algorithm behavior. Retrieve via DTE `$DUMPD`. |
 | `ENABLE_SWS_ANALOG` | 1 (auto) | Compile the SWS analog detection chain. Auto-set to 1 unless `BOARD=RSPB` (where SWS is irrelevant for bird trackers). |
+| `BENCH_TEST` | OFF | Compile the `%`-prefixed bench console over USB-CDC: inject synthetic GPS fixes, drive the FSM and the dive/surface funnel with no antenna, no sky and no magnet. Absent from production builds. Exposed as `--bench` on `build_linkitv4_kim.sh`, `build_linkitv4_lora.sh` and `build_rspb.sh`. See [Bench test mode](08-‐-Development-Guide.md#bench-test-mode-bench_test). |
 | `DEBUG_LEVEL` | 3 | Debug verbosity (0 = off, 3 = trace). Compile-time gate on `DEBUG_*` macros. |
 | `CMAKE_BUILD_TYPE` | Debug | Debug or Release. Release defines `NDEBUG` and forces `g_debug_mode = NONE` at startup — see [Release build behaviour](#release-build-behaviour--debug-output-is-off-by-default). |
 | `EXTERNAL_WAKEUP` | (auto when `BOARD=RSPB`) | TPL5111 periodic wakeup timer support. |
@@ -272,7 +273,8 @@ Only one communication module can be active at a time. `ARGOS_SMD` and `LORA_RAK
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `LORA_DCS_ENABLE=ON/OFF` | **ON** | Enforce LoRaWAN duty-cycle on the RAK3172 (EU868: 1 % / 0.1 % / 10 % per sub-band, per ETSI EN 300 220). When `ON`, the driver sends `AT+DCS=1` during configure; when `OFF`, sends `AT+DCS=0`. ⚠️ **Turning it OFF is legal only for RF bench testing in a shielded environment** — any production EU deployment must keep it ON. |
+| `LORA_DCS_ENABLE=ON/OFF` | `ON` (CMake) / **`OFF` (`build_linkitv4_lora.sh`)** | Enforce LoRaWAN duty-cycle on the RAK3172 (EU868: 1 % / 0.1 % / 10 % per sub-band, per ETSI EN 300 220). `ON` → the driver sends `AT+DCS=1` during configure; `OFF` → `AT+DCS=0`. ⚠️ **`OFF` is legal only for RF bench testing in a shielded environment or on a private network** — a production EU deployment must be `ON`. Read [what actually ships](#lora-duty-cycle-what-actually-ships) before assuming. |
+| `LORA_TX_ERROR_SUSPEND_S` | 3600 | Seconds `LoRaTxService` stops transmitting after 3 consecutive device errors, before letting **one** probe TX through. `0` disables the suspension entirely, leaving only the capped exponential backoff (retry at most once per 10 min) — the field-test setting, exposed as `--no-tx-suspend`. A surface event clears the suspension regardless, so this mainly matters for periodic (LEGACY) deployments that have no saltwater switch. |
 | `LORA_POWER_OFF_UNDERWATER=ON/OFF` | **OFF** | On every dive event, cut `SAT_PWR_EN` to 0 V → module at 0 µA instead of ~1.7 µA Stop2 standby. Saves ~14 mAh/year on a turtle spending 95 % of life submerged, at the cost of ~2 s full boot (configure + join if OTAA) on the next surfacing. Default OFF keeps the fast 10 ms wake needed for short surfacings (sea turtle, diving bird). Turn ON only when surfacing duration is reliably > 10 s. |
 
 ```bash
@@ -282,9 +284,50 @@ cmake -DBOARD=LINKIT -DLORA_RAK3172=ON ...
  Example: LoRa build with aggressive power-off during dives
 cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_POWER_OFF_UNDERWATER=ON ...
 
- Example: LoRa build with DCS disabled (RF lab test only!)
-cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_DCS_ENABLE=OFF ...
+ Example: LoRa build with DCS explicitly enabled (EU production)
+cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_DCS_ENABLE=ON ...
+
+ Via the build script the switch is an env var or a flag, never the old
+ negative DISABLE_LORA_DCS (see below):
+LORA_DCS_ENABLE=ON ./scripts/build_linkitv4_lora.sh
+./scripts/build_linkitv4_lora_cyprus.sh          # pins ON for the Cyprus boat
 ```
+
+### LoRa duty cycle: what actually ships
+
+The duty-cycle switch has three layers that do **not** agree, and the one that
+wins is the build script. Check before assuming your firmware is ETSI-compliant.
+
+| Layer | Value | Note |
+|---|---|---|
+| CMake option (`ports/nrf52840/CMakeLists.txt`) | `ON` | The declared default. |
+| `build_linkitv4_lora.sh` | **`OFF`** | Overrides CMake. Deliberate — see below. |
+| `build_linkitv4_lora_cyprus.sh` | **`ON`** | Opts in explicitly. |
+
+**Why the script default is `OFF`.** Until the flag was renamed, this script took a
+*negative* switch `DISABLE_LORA_DCS` (default `OFF`) and passed it **straight
+through** to the *positive* CMake option `-DLORA_DCS_ENABLE`. The two names mean
+opposite things, so `disable = OFF` silently became `enable = OFF`: **every LoRa
+firmware ever produced by this script shipped `AT+DCS=0`**, whatever the wiki or the
+CMake default said.
+
+The inversion is fixed — the switch is now `LORA_DCS_ENABLE`, spelled exactly like
+the CMake option, so it can no longer mean its opposite. The *default* was
+deliberately left at `OFF` so existing LoRa turtles stay byte-identical: enforcing
+the duty cycle newly exposes them to channel refusals on aggressive
+`SURFACING_BURST` schedules, and that needs a bench run on a turtle profile before
+it ships. **Close this divergence once that run is done.**
+
+```bash
+LORA_DCS_ENABLE=ON  ./scripts/build_linkitv4_lora.sh   # opt in
+LORA_DCS_ENABLE=OFF ./scripts/build_linkitv4_lora.sh   # explicit bench/private-network
+DISABLE_LORA_DCS=ON ./scripts/build_linkitv4_lora.sh   # deprecated, still honoured, warns
+```
+
+> **Compliance.** `AT+DCS=0` is legal only on a private network or in a shielded RF
+> bench. Any production EU868 deployment must build with `LORA_DCS_ENABLE=ON` —
+> verify it landed with `grep LORA_DCS_ENABLE ports/nrf52840/build/<DIR>/CMakeCache.txt`
+> rather than trusting the default.
 
 ### SMD Transport: SPI vs AT/UART
 

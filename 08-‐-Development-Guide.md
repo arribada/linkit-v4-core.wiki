@@ -292,6 +292,102 @@ private:
 
 ---
 
+# Bench test mode (`BENCH_TEST`)
+
+A `%`-prefixed command console over USB-CDC that drives the device with **no
+antenna, no sky view and no magnet**. Compiled only with `-DBENCH_TEST=ON`; the
+whole file (`ports/nrf52840/core/interface/bench_console.cpp`) is absent from
+production firmware.
+
+It exists because the interesting paths are hard to reach otherwise: indoors the
+M10Q never produces a fix, so the TX pipeline is never handed a position and the
+uplink stays untested; entering ConfigurationState needs a magnet gesture; and
+`SURFACING_BURST` needs a saltwater switch you may not have wet.
+
+## Enabling it
+
+```bash
+./scripts/build_linkitv4_lora.sh        --bench      # LoRa
+./scripts/build_linkitv4_lora_cyprus.sh --bench      # LoRa, Cyprus boat pinning
+./scripts/build_linkitv4_kim.sh         --bench      # Argos KIM
+./scripts/build_rspb.sh                 --bench      # RSPB (see the RSPB note below)
+```
+
+`--bench` implies `--debug`: the console shares the USB-CDC link that a release
+build never brings up. Verify it landed with:
+
+```bash
+grep BENCH_TEST ports/nrf52840/build/<DIR>/CMakeCache.txt   # expect BOOL=ON
+```
+
+## Commands
+
+Connect to the CDC port with any serial terminal and send one command per line.
+
+| Command | Effect |
+|---|---|
+| `%PING` | Handshake — replies `%BENCH OK state=<S>` |
+| `%STATE` | Replies `%STATE <S>` (`BOOT`, `PREOP`, `OPERATIONAL`, `CONFIG`, `OFF`, `BATT_CRIT`, `ERROR`) |
+| `%CFG` | Enter `ConfigurationState` — synthesises the reed gesture, no magnet needed |
+| `%OP` | Leave `ConfigurationState` back to Operational |
+| `%GPS <lat> <lon> [hAcc_mm] [numSV]` | Inject a synthetic valid **3D fix** straight into the post-fix pipeline (log → config store → prepass → TX scheduling). Defaults: `hAcc_mm` 2500, `numSV` 8 |
+| `%GPSFL <lat> <lon> [hAcc_mm] [numSV]` | Same, as a **Fastloc** fix |
+| `%GPSCL` | Inject a **CloudLocate** measurement |
+| `%NOFIX` | Simulate a failed acquisition (drives the retry/heartbeat logic) |
+| `%DIVE` | Emit the `UW_SENSOR` event the SWS service sends when wet — underwater |
+| `%SURFACE` | Same, dry — drives the `SURFACING_BURST` cascade and underwater gating |
+
+`%GPS*`, `%NOFIX`, `%DIVE` and `%SURFACE` require `OPERATIONAL`; they reply
+`ERR not-operational (use %OP first)` otherwise. `%GPS*` also needs a GPS service
+(`ERR no-gps-service` on a board with no M10Q detected).
+
+## Typical indoor LoRa session
+
+```
+%PING                 → %BENCH OK state=OPERATIONAL
+%GPS 34.7 33.0        → %GPS OK lat=34.700000 lon=33.000000
+```
+
+The fix lands in `LoRaTxService`, which builds the packet and dispatches the
+uplink — so the whole chain (fix → packet → `AT+SEND` → gateway) is exercised on
+the first try, without waiting for sky.
+
+## Coexistence with DTE
+
+The `%` framing is **disjoint** from the DTE `$...#` framing, so bench and DTE
+commands share one CDC stream without interfering — you can interleave
+`%GPS 34.7 33.0` and `$PARMR#...`. Debug logs share the stream too; a host driver
+demuxes on the leading `%` of reply lines.
+
+One exception, by design: while in `ConfigurationState` the config USB poller owns
+the RX and routes `%` lines back into the bench handler, so the bench poller stands
+down to avoid stealing DTE bytes.
+
+## RSPB has no console
+
+RSPB has no USB and its debug UART is TX-only, so there is nothing to type into.
+`BENCH_TEST` there instead **auto-injects one synthetic fix per boot** once the FSM
+reaches Operational, so each (reset-simulated) TPL5111 duty cycle drives the
+satellite TX pipeline with no antenna. Observe over the 921600 debug UART;
+configuration is uploaded out of band.
+
+## Versus `GPS_FAKE_POSITION`
+
+Both fake a position; they are not interchangeable.
+
+| | `GPS_FAKE_POSITION` | `BENCH_TEST` + `%GPS` |
+|---|---|---|
+| Level | M10Q driver | post-fix pipeline |
+| Position | compile-fixed (Saint-Paul, Réunion) | any lat/lon, at runtime |
+| Timing | auto-fires every GNSS session | on demand |
+| Use it for | "pretend the GNSS always works" | driving a specific scenario |
+
+## Host drivers
+
+`tests/bench/` holds the Python drivers that automate this console
+(`kim_bench.py`, `rspb_bench.py`, `argos_deep.py`, `argos_modes.py`,
+`argos_validate.py`) plus `flash.sh` and `wsl_usb.sh` for the WSL/usbip path.
+
 # Board Porting
 
 ## Architecture
@@ -376,6 +472,9 @@ All sensor drivers must use this guard and re-apply configuration after power-on
 ---
 
 # Testing
+
+> Host unit tests only. To exercise the **real firmware on real hardware** without
+> antenna, sky or magnet, see [Bench test mode](#bench-test-mode-bench_test).
 
 ## Framework
 

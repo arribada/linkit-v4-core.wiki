@@ -2,6 +2,13 @@ The DTE (Data Terminal Equipment) protocol is the primary interface for configur
 
 # Protocol Framing
 
+> **Bench console.** Debug builds made with `--bench` also accept a second,
+> `%`-prefixed command set on the same link (`%GPS`, `%DIVE`, `%CFG`, …) for
+> hardware-in-the-loop testing. The `%` framing is disjoint from the `$...#` DTE
+> framing, so the two coexist on one CDC stream — see
+> [Bench test mode](08-‐-Development-Guide.md#bench-test-mode-bench_test).
+
+
 ## Request Format
 
 ```
