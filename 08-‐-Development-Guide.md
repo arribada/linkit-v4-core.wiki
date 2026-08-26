@@ -336,6 +336,43 @@ Connect to the CDC port with any serial terminal and send one command per line.
 | `%NOFIX` | Simulate a failed acquisition (drives the retry/heartbeat logic) |
 | `%DIVE` | Emit the `UW_SENSOR` event the SWS service sends when wet — underwater |
 | `%SURFACE` | Same, dry — drives the `SURFACING_BURST` cascade and underwater gating |
+| `%SCHED` | Scheduling state of **every** registered service, read at the decision point |
+| `%BLE` | `wanted=<0/1> mode=<n> state=<S>` — is advertising wanted, and the SDK's view |
+| `%BLE DISC` | Replay a BLE disconnect **without a phone** (the sequence that used to leave advertising on) |
+| `%BLE PROBE` | Ask the SoftDevice directly: `rc=0` it *was* advertising, `rc=8` it was not. **Side effect: stops advertising** |
+
+### `%SCHED` — why it exists
+
+The only log line that proves a service scheduled a transmission is
+
+```
+Service::reschedule: service %s scheduled in %u msecs
+```
+
+and it is a `DEBUG_TRACE`, so it is **compiled out at `DEBUG_LEVEL=3`** — the bench
+build. No test watching the console can ever see it, and widening the pattern just
+matches unrelated services (`GPSService: first_schedule`, `scheduler re-opens`) and
+passes without verifying anything. `%SCHED` reads the decision itself:
+
+```
+%SCHED SWSAnalog=10000ms(scheduled) ARGOSTX=59000ms(scheduled) GNSS=0ms(scheduled)
+       AXL=none(not-enabled) CAM=none(not-enabled) MEMORY=43200000ms(scheduled)
+```
+
+Reasons: `scheduled`, `already-initiated`, `no-schedule`, `not-enabled`, `stopped`,
+`underwater`, `descheduled`, `never`.
+
+**`descheduled` matters.** Gating a service that was merely *scheduled* (not
+mid-cycle) cancels its task without going through `reschedule()`, so no new decision
+is taken. Both `underwater` and `descheduled` mean the same thing operationally —
+**no deadline left** — and a test must accept either. Requiring `underwater` alone
+reports "the beacon transmits underwater" on a device that is correctly silent.
+
+### `%BLE` — reading it correctly
+
+`mode` comes from the SDK's `adv_mode_current`, which **`sd_ble_gap_adv_stop()` never
+resets**: it stays `3` (FAST) after a stop. It therefore proves nothing on its own —
+only `%BLE PROBE` is authoritative.
 
 `%GPS*`, `%NOFIX`, `%DIVE` and `%SURFACE` require `OPERATIONAL`; they reply
 `ERR not-operational (use %OP first)` otherwise. `%GPS*` also needs a GPS service

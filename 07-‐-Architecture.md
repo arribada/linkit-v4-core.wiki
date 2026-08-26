@@ -140,6 +140,40 @@ Now the transit task re-arms itself and, after `PREOP_STUCK_REED_MAX_MS`, forces
 | **WDT 15-min** | Genuine CPU hang | `nrf_pmu.cpp::start_watchdog` | Hard reset after 15 min |
 | **WDT kicks in long ops** | Long flash op exhausts WDT | BootState mount/format, stopall per-service | Refreshed budget |
 | **`static_assert(sizeof(time_t) >= 8)`** | 32-bit time_t silently wrapping 2038 | `service.cpp` file scope | Build-time guarantee |
+| **BLE advertising gate** (2026-08-26) | Advertising restarted behind `stop()` — permanent radio on a sealed device | `ble_interface.cpp` (`m_advertising_wanted`), `gentracker.cpp::ConfigurationState::exit` | Radio off on leaving configuration |
+
+### BLE advertising: two implicit restarts (fixed 2026-08-26)
+
+`ConfigurationState::exit()` always called `ble_service->stop()`, so the bug was
+never a missing call. Two paths restarted advertising *behind* it:
+
+1. **The SDK module.** `init` is `memset` to 0, so `ble_adv_on_disconnect_disabled`
+   was false and `on_disconnected()` called `ble_advertising_start()` on
+   `BLE_GAP_EVT_DISCONNECTED`. `stop()` requests the disconnect **asynchronously**,
+   so that event lands *after* the state change. It asks for
+   `DIRECTED_HIGH_DUTY`, not enabled here, and `adv_mode_next_avail_get()` falls
+   back to **FAST**.
+2. **Our own handler.** `on_adv_evt(BLE_ADV_EVT_IDLE)` called `advertising_start()`
+   **unconditionally**.
+
+With `APP_ADV_DURATION = BLE_GAP_ADV_TIMEOUT_GENERAL_UNLIMITED`, advertising then
+ran forever at a 40 ms interval, in operation, on a sealed device.
+
+**Only reproducible with a client connected on exit** — the normal case. Without
+one, `advertising_stop()` sufficed, hence the apparent intermittency.
+
+Fix: the SDK restart is disabled and redone **explicitly** in our handler, gated on
+`m_advertising_wanted` (set by `advertising_start()`, cleared by
+`advertising_stop()`), so a phone dropping *during* configuration still reconnects
+while a `stop()` leaves the radio off. Same gate on the IDLE path. Also:
+`exit()` stops BLE **first** and under `try/catch` (it was last and unprotected — a
+throw from `stop_bridge()`/`power_off_immediate()` meant BLE was never stopped);
+`advertising_start()` no longer `APP_ERROR_CHECK`s (that **resets the beacon** for a
+benign `NRF_ERROR_INVALID_STATE`); `advertising_stop()` checks its return code.
+
+Verify on a bench build with `%BLE` / `%BLE DISC` / `%BLE PROBE` — see
+[`08 § Commands`](08-‐-Development-Guide.md#commands). Note `adv_mode_current` is
+**not** reset by `sd_ble_gap_adv_stop()`, so only `%BLE PROBE` is authoritative.
 
 ## Field-debugging cheatsheet
 

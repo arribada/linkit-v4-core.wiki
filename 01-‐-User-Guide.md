@@ -56,6 +56,16 @@ The tracker uses a **reed switch** activated by a magnet. All actions require a 
 4. Re-engage **within 2 seconds** to confirm
 5. Tracker returns to operational mode
 
+> **BLE is switched off on exit** (fixed 2026-08-26). Until that fix, leaving
+> configuration **while a phone was connected** left the beacon advertising
+> permanently: `stop()` requests an *asynchronous* disconnect, the disconnect event
+> landed after the state change, and the SDK advertising module restarted
+> advertising on it — with an unlimited duration, so it never stopped again. With
+> no client connected the bug did not show, which is why it looked intermittent.
+> Deployed devices on older firmware keep a BLE radio advertising at a 40 ms
+> interval for the whole mission — a silent battery drain on a sealed unit, and the
+> tracker stays discoverable and connectable in the field.
+
 ## Power Off
 
 1. Place the magnet
