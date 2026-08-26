@@ -350,6 +350,7 @@ Connect to the CDC port with any serial terminal and send one command per line.
 | `%OTA ABORT` | `abort_file_transfer()` |
 | `%SCHEDQ` | `imm=<n>/<cap>(hw=<n>) deferred=<n>/<cap>(hw=<n>)` — scheduler queue occupancy and peaks |
 | `%I2C` / `%I2C EXT` | Scan the onboard (or external) I2C bus, `found=<n> addrs=<hex list>`. Takes ~30 s |
+| `%ARGOSCFG` | The **effective** Argos config after the LB / out-of-zone / HAULED cascade: `mode`, `sensor_tx` mask, `depth`, `ntry`, `tr_nom`, `duty`, `lb`, `prepass` |
 
 ### `%FLASH` and `%LB` — why they exist
 
@@ -407,6 +408,24 @@ board. A run that proves both rules:
 
 The second `%OTA START` is the functional half of the proof: without the abort it
 would fail with `OTA_TRANSFER_ALREADY_IN_PROGRESS`.
+
+### `%ARGOSCFG` — the config the service actually got
+
+`PARMR` returns what is *stored*; `%ARGOSCFG` returns what
+`get_argos_configuration()` *produced*, after the low-battery, out-of-zone and
+HAULED cascade have had their say. The two differ whenever a regime is engaged,
+and several fields have no other observable at all.
+
+`sensor_tx_enable` is the one that matters most. It is the gate that selects
+`process_sensor_burst()` over `process_gnss_burst()`, and it is built from
+per-sensor `#if ENABLE_*` branches — so a sensor missing from that list is not
+merely disabled, it is **unreachable**, and no parameter read will show it. That
+is how the accelerometer came to be untransmittable on a build where it is the
+only compiled sensor: `AXL_SENSOR_ENABLE_TX_MODE` (AXP05) was operator-visible
+and inert, while `ArgosPacketBuilder` had complete AXL encoding sitting behind
+a gate that could never open. Case `AXL-01` asserts bit 12
+(`ServiceIdentifier::AXL_SENSOR`) appears when, and only when, AXP01 and AXP05
+are both set.
 
 ### `%SCHEDQ` — catching a task that clones itself
 
