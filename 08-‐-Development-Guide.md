@@ -348,6 +348,8 @@ Connect to the CDC port with any serial terminal and send one command per line.
 | `%OTA DATA <n>` | Write the next `<n>` bytes of that payload |
 | `%OTA END` | `complete_file_transfer()` — real CRC32 check |
 | `%OTA ABORT` | `abort_file_transfer()` |
+| `%SCHEDQ` | `imm=<n>/<cap>(hw=<n>) deferred=<n>/<cap>(hw=<n>)` — scheduler queue occupancy and peaks |
+| `%I2C` / `%I2C EXT` | Scan the onboard (or external) I2C bus, `found=<n> addrs=<hex list>`. Takes ~30 s |
 
 ### `%FLASH` and `%LB` — why they exist
 
@@ -405,6 +407,42 @@ board. A run that proves both rules:
 
 The second `%OTA START` is the functional half of the proof: without the abort it
 would fail with `OTA_TRANSFER_ALREADY_IN_PROGRESS`.
+
+### `%SCHEDQ` — catching a task that clones itself
+
+A self-rescheduling task with no stored handle cannot be cancelled, and that is
+easy to write by accident: the brake ends up being a flag tested when the task
+*fires*, which does nothing about the copy already pending. `periodic_config_flush()`
+was exactly that. Entering configuration cleared `m_config_flush_active` but left
+the task queued; leaving configuration set the flag and started a second chain;
+when the first finally fired it saw the flag true and re-posted itself. Each
+config visit inside the 30-minute window added a permanent chain — an extra
+`save_params()` flash write per period, and a deferred-timer slot out of 128.
+
+`%SCHEDQ` makes it measurable. Five configuration round-trips:
+
+| | deferred queue | high-water |
+|---|---|---|
+| before the fix | 17 → 18 → 19 → 20 → 21 → 22 | 19 → 23 |
+| after | flat at 7 | 8 |
+
+Bench case `SCH-01` asserts the queue is stable across five round-trips. The
+signature to look for in any similar code is *monotone growth proportional to
+the number of cycles* — a one-off jump is just the board reaching steady state.
+
+### `%I2C` — what is actually fitted
+
+Answers a question no amount of code reading can settle. On the LinkIt V4 KIM
+bench board it reports `found=2 addrs=14 48` on the onboard bus and nothing on
+the external one: `0x14` is the BMA400, and `0x48` is an **ADS1115 that is
+populated but which no driver in this tree ever addresses** — `ADS1115_DEVICE`
+and `ADS1115_ADDRESS` are declared in `bsp/linkitv4_v1.0/bsp.hpp` and have no
+consumer. Battery and SWS both go through the nRF SAADC instead
+(`BATTERY_ADC = ADC_CHANNEL_0` on AIN1, `SWS_ADC = ADC_CHANNEL_1` on AIN0).
+
+The scan mutes the console and feeds the watchdog while it runs, because
+`read_safe()` retries three times per address and logs an error each time: left
+unmuted it buries the answer under 112 error lines. It still takes ~30 s.
 
 ### `%SCHED` — why it exists
 
