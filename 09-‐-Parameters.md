@@ -31,6 +31,7 @@ legacy keys; provisioning tools should map them to the active equivalents.
 | **DOPPLER mode: never `SURFACING_BURST_MAX_MSG` (ARP43) = 0** | ARP43 also bounds the Doppler sequence in DOPPLER mode; 0 = unlimited → continuous Doppler TX until the battery dies. |
 | **Keep `ARGOS_RX_EN` (ARP32) = 0** | Argos downlink RX is **not implemented** on current KIM2/SMD builds (the RX service is never started). Keep configs honest; upload AOP via `PASPW` instead. |
 | **BLIND on: size airtime budgets ×retx_nb** | With `ARGOS_BLIND_EN=1` every logical TX airs `ARGOS_BLIND_RETX_NB` copies, and `SHUTDOWN_NTIME_SAT` + the rolling rate limiter count **all copies**. See [BLIND MAC Profile](#blind-mac-profile-module-owned-retransmission). |
+| **Keep `LB_THRESHOLD` (LBP02) > `LB_CRITICAL_THRESH` (LBP12)** | Both are SOC percentages accepting 0..100 *independently*, and the critical-shutdown test is nested inside `if (is_lb)` — the low-battery flag **gates** the critical check. Configure LBP02 ≤ LBP12 and the emergency shutdown silently relocates down to LBP02 instead of firing where you asked. The firmware warns at boot and on every `PARMW` (`system.log`), but does not block the write. |
 | **Re-provision after flashing across a config-version bump** | The device keeps only `ARGOS_DECID`/`ARGOS_HEXID` and factory-resets everything else — see [Firmware upgrade note](#firmware-upgrade-note-config-versions-0x1f--0x20-2026-07). **Never OTA-update deployed animals across a bump.** |
 
 ---
@@ -344,6 +345,17 @@ These parameters control how the device detects whether the animal is submerged.
 
 # Low Battery Mode
 
+> **Why both thresholds are percentages, not volts.** The voltage→SOC conversion
+> happens once, in the battery monitor, from a discharge curve selected at build
+> time (`BATTERY_CHEMISTRY`: NCR18650, CGR18650, S18650, LS17500…). Expressing
+> the thresholds as SOC means "5%" is the same *remaining energy fraction* on a
+> LinkIt 18650, an RSPB 402050 LiPo and a Li-SOCl2 primary — a volt-based
+> threshold would have to be retuned per cell, and 3.6 V is ~50% on one
+> chemistry and ~5% on another. Li-ion curves are also flat in the middle and
+> steep at the ends, so a fixed voltage is a poor proxy for energy left; the
+> curve lookup absorbs that non-linearity, and load-sag filtering stays inside
+> the monitor rather than leaking into the decision logic.
+
 When the battery drops below a threshold, the device switches to a reduced-power mode with different GNSS and Argos parameters. See [RSPB Battery Modes](https://github.com/arribada/linkit-v4-core/wiki/12-%E2%80%90-RSPB-Mortality-Tracker) for the full behavior description.
 
 ## Mode Control
@@ -351,8 +363,8 @@ When the battery drops below a threshold, the device switches to a reduced-power
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
 | LBP01 | LB_EN | false | **Enable low battery mode.** When battery SOC drops below LB_THRESHOLD, the device switches to LB parameters. Essential for RSPB deployments to maximize lifetime. |
-| LBP02 | LB_THRESHOLD | 10% | **Battery percentage to enter LB mode.** When SOC < this value and LB_EN=1, the device uses LB parameters instead of normal ones. RSPB typical: 10-30%. |
-| LBP12 | LB_CRITICAL_THRESH | 5% | **Critical battery threshold.** Below this SOC, the device powers off immediately without any operation. Protects the battery from deep discharge. On RSPB, the TPL5111 keeps waking the device — once solar recharges above this threshold, operation resumes. |
+| LBP02 | LB_THRESHOLD | 10% | **Battery percentage to enter LB mode.** When SOC < this value and LB_EN=1, the device uses LB parameters instead of normal ones. RSPB typical: 10-30%. **Must stay strictly greater than `LB_CRITICAL_THRESH` (LBP12)** — see [Deployment configuration rules](#deployment-configuration-rules). |
+| LBP12 | LB_CRITICAL_THRESH | 5% | **Critical battery threshold.** Below this SOC, the device powers off immediately without any operation. Only evaluated while the low-battery flag is set, so it must stay strictly **below** `LB_THRESHOLD` (LBP02). Protects the battery from deep discharge. On RSPB, the TPL5111 keeps waking the device — once solar recharges above this threshold, operation resumes. |
 
 ## LB GNSS Settings
 
@@ -419,6 +431,39 @@ These parameters tune the Prepass algorithm used in PASS_PREDICTION mode (ARP01=
 | PPP04 | PP_MAX_PASSES | 1000 | **Maximum passes to compute.** Limits computation time and memory. |
 | PPP05 | PP_LINEAR_MARGIN | 300s | **Linear margin (seconds).** Time buffer added before/after computed pass window to account for prediction errors. |
 | PPP06 | PP_COMP_STEP | 10s | **Computation step size.** Resolution of the pass prediction search in seconds. Smaller = more precise but slower computation. |
+
+## AOP gating and expiry (2026-08)
+
+Prepass gating became **orthogonal to `ARGOS_MODE`**: previously only
+`ARGOS_MODE=PASS_PREDICTION` (ARP01=1) consulted the AOP bulletin. `SAT_PREPASS_EN`
+(PPP07) now lets any mode wait for a satellite window. `ARGOS_MODE=PASS_PREDICTION`
+is kept as-is for backward compatibility — it still means "enable pass prediction",
+and no migration is required.
+
+**Silence is never a valid outcome.** When the AOP data cannot be used — none
+stored, RTC unset, bulletin undated, or older than `SAT_AOP_MAX_AGE_DAYS` — the
+device falls back to **periodic transmission** rather than staying mute. The same
+applies when the current time sits outside every computed window.
+
+| Key | Name | Range | Default | Description |
+|-----|------|-------|---------|-------------|
+| PPP07 | SAT_PREPASS_EN | BOOL | 0 | **Wait for a satellite pass before transmitting**, independently of `ARGOS_MODE`. `ARGOS_MODE=PASS_PREDICTION` implies this behaviour too. |
+| PPP08 | SAT_AOP_MAX_AGE_DAYS | 1-90 | 14 | **AOP bulletin shelf life (days).** Past this age the orbital elements have drifted too far to be trusted and the device reverts to periodic TX. |
+| PPP09 | SAT_PREPASS_MAX_WAIT_S | 0-604800 | 0 | **Longest wait for the next pass (seconds).** `0` = no cap. If the next window is further away than this, transmit periodically instead of waiting. |
+
+### Prepass status (read-only, via `$STATR`)
+
+| Key | Name | Description |
+|-----|------|-------------|
+| PPT01 | SAT_AOP_VALID | `1` when the stored AOP bulletin is currently usable. `0` covers four distinct causes, which the log distinguishes: no record, RTC not set, bulletin date absent, bulletin expired. |
+| PPT02 | SAT_AOP_AGE_S | Age of the stored bulletin in seconds. Meaningless while `PPT01=0` for the "RTC not set" or "date absent" causes. |
+| PPT03 | SAT_NEXT_PASS_TS | Unix timestamp of the next computed pass, `0` if none. |
+| PPT04 | SAT_LAST_PASS_TS | Unix timestamp of the last pass used, `0` if none. |
+
+> **Uploading AOP.** Bulletins are loaded through the `PASPW` DTE command from
+> the host GUI. Satellite-downlinked AOP (allcast) is handled on a separate
+> branch and is not merged yet — see
+> [Satellite Communication](11-%E2%80%90-Satellite-Communication).
 
 ---
 

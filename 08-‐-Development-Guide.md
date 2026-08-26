@@ -340,6 +340,27 @@ Connect to the CDC port with any serial terminal and send one command per line.
 | `%BLE` | `wanted=<0/1> mode=<n> state=<S>` — is advertising wanted, and the SDK's view |
 | `%BLE DISC` | Replay a BLE disconnect **without a phone** (the sequence that used to leave advertising on) |
 | `%BLE PROBE` | Ask the SoftDevice directly: `rc=0` it *was* advertising, `rc=8` it was not. **Side effect: stops advertising** |
+| `%FLASH` | `init=<0/1> status=<hex> qe=<0/1> wip=<0/1>` — IS25 bring-up state and status register |
+| `%FLASH SWRST` | Exercise the JEDEC software reset (`RSTEN`+`RST`) on real silicon, then re-read the JEDEC ID. **Non-destructive**: quad mode is re-asserted if the reset cleared it |
+| `%LB` | `coherent=<0/1> lb=<n> crit=<n>` — verdict of `check_battery_thresholds()` |
+
+### `%FLASH` and `%LB` — why they exist
+
+Both expose a verdict that a test **cannot** observe on the console.
+
+`%FLASH SWRST` validates the one assumption in the IS25 recovery path that no
+amount of code reading can settle: that this part decodes `RSTEN`/`RST` over
+nrfx `cinstr`, and that the die comes back healthy afterwards. A good run reads
+`SWRST OK jedec=9D6018 status=40 qe=1 wip=0` — note `qe=1`, which also confirms
+the QE bit is genuinely non-volatile and survives a reset (the runtime
+`power_up` path never rewrites it, so quad reads depend on that).
+
+`%LB` exists because `DebugLogger::console_log` is deliberately set to `nullptr`
+for the duration of a DTE exchange (`gentracker.cpp`, so debug output does not
+pollute the DTE response stream). The `LB_THRESHOLD`/`LB_CRITICAL_THRESH`
+coherence warning fired by `PARMW` therefore reaches `system.log` but **never the
+console** — a test watching the console concludes, wrongly, that nothing fired.
+`%LB` returns the verdict from the same branch that emits the warning.
 
 ### `%SCHED` — why it exists
 

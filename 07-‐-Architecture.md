@@ -141,6 +141,8 @@ Now the transit task re-arms itself and, after `PREOP_STUCK_REED_MAX_MS`, forces
 | **WDT kicks in long ops** | Long flash op exhausts WDT | BootState mount/format, stopall per-service | Refreshed budget |
 | **`static_assert(sizeof(time_t) >= 8)`** | 32-bit time_t silently wrapping 2038 | `service.cpp` file scope | Build-time guarantee |
 | **BLE advertising gate** (2026-08-26) | Advertising restarted behind `stop()` — permanent radio on a sealed device | `ble_interface.cpp` (`m_advertising_wanted`), `gentracker.cpp::ConfigurationState::exit` | Radio off on leaving configuration |
+| **BLE callback deregistration** (2026-08-26) | `ConfigurationState` handler still live in operation — spurious FSM restarts | `ble_interface.cpp::stop` (`m_on_event = nullptr`) + `is_in_state` guard in `on_ble_inactivity_timeout` | Immediate |
+| **IS25 bring-up retry + software reset** (2026-08-26) | Flash left mid-erase by a reset — permanent red-blink brick | `is25_flash.cpp::init`/`software_reset`, `main.cpp::flash_init_failed` | ≤ 3 in-boot retries, then ≤ 5 reboots, then watchdog-paced |
 
 ### BLE advertising: two implicit restarts (fixed 2026-08-26)
 
@@ -174,6 +176,83 @@ benign `NRF_ERROR_INVALID_STATE`); `advertising_stop()` checks its return code.
 Verify on a bench build with `%BLE` / `%BLE DISC` / `%BLE PROBE` — see
 [`08 § Commands`](08-‐-Development-Guide.md#commands). Note `adv_mode_current` is
 **not** reset by `sd_ble_gap_adv_stop()`, so only `%BLE PROBE` is authoritative.
+
+### BLE callback outlived its state (fixed 2026-08-26)
+
+`BleInterface::start()` stores the owning state's handler in `m_on_event`, and
+until this fix **nothing ever cleared it** — not `stop()`, not the FSM exit. The
+`ConfigurationState` handler therefore stayed live for the rest of the device's
+life. Combined with the advertising leak above, any later connection re-entered
+it *from `OperationalState`*, where it:
+
+- re-armed the 20-minute BLE inactivity timer;
+- repointed the DTE async writer onto BLE;
+- drove the configuration LED states.
+
+When that timer expired, `on_ble_inactivity_timeout()` ran `transit<PreOperationalState>()`
+— and `transit<>` leaves whatever state the FSM is **currently** in. A running
+mission was yanked back through `PreOperationalState`, restarting every service.
+Seen in the field on **2026-08-24 08:35:07**:
+
+```
+BLE Inactivity Timeout — returning to operation (as if exit gesture)
+exit: OperationalState        <- not ConfigurationState
+entry: PreOperationalState
+```
+
+The connection itself leaves no trace: the BLE event logs are `DEBUG_TRACE`,
+compiled out at `DEBUG_LEVEL ≤ 3`, so the timeout appears to fire from nowhere.
+
+Fix: `stop()` clears `m_on_event` (the interface's own housekeeping —
+`m_conn_handle`, RX buffers — runs *before* that dispatch in `ble_evt_handler`,
+so nothing is lost), and `on_ble_inactivity_timeout()` returns early unless
+`is_in_state<ConfigurationState>()`.
+
+## Filesystem flash: the permanent red-blink brick (fixed 2026-08-26)
+
+A field board came back with a **steadily blinking red LED, an unresponsive
+magnet, and no log at all** — only a physical RESET revived it. The log stopped
+mid-mission and the next 30-min `LAST_KNOWN_RTC` snapshot never happened, which
+brackets the death to an ~8 minute window with no Argos TX and no GNSS session in
+it. The cause was not in the mission code at all:
+
+1. A reset (watchdog, brown-out, operator) landed **during a flash write** — a
+   config save, a log flush, or a satellite AOP table being stored. A 4 KB
+   LittleFS sector erase is self-timed by the die's own charge pump and
+   **survives the CPU reset**; until it completes the part answers `RDSR` and
+   nothing else.
+2. `Is25Flash::init()` allowed the WIP bit only **50 ms** to clear — while the
+   driver's own `_sync()` documents *"worst-case 4 KB erase: 300 ms"*. Six times
+   too short. Bring-up failed on perfectly healthy silicon.
+3. `main.cpp` then called `fault_blink_loop(RED, 100)` — an infinite blink that
+   **fed the watchdog on every iteration**. Nothing could ever reclaim the board:
+   no scheduler, no FSM, no reed handling, and no log (`system.log` lives on the
+   very flash that failed).
+
+### What changed
+
+| Layer | Before | After |
+|---|---|---|
+| WIP wait at bring-up | 50 ms, before nothing | **2 s**, and it now runs **before** the JEDEC ID read (the ID read returns garbage while WIP is set, so it used to fail for the same reason) |
+| Recovery | none | JEDEC **software reset** (`RSTEN` 0x66 + `RST` 0x99), up to **3 bring-up attempts** |
+| QE status bit | rewritten on every boot | written only when actually clear — removes a ~15 ms non-volatile write window per boot in which a reset would wedge WIP |
+| `_sync()` runtime timeout | 300 ms (= datasheet max, zero margin) | **1 s** |
+| Bring-up failure | permanent WDT-fed blink | up to **5 explicit announced reboots** (`.noinit` counter, cleared on a healthy boot and by battery removal), then 60 s of red and `__WFI` **without** feeding the watchdog, so the WDT reclaims the board every 15 min |
+
+The die shares the main 3V3 rail — there is no load switch to cycle — and its
+hardware `RESET#` on IO3 is disabled once the non-volatile QE bit is set, which
+it is on every device that has booted once. The JEDEC software reset is therefore
+the **only** in-band recovery available.
+
+Validated on hardware with `%FLASH` / `%FLASH SWRST` (bench build): the die
+answers `jedec=9D6018` after a software reset with QE preserved, and the
+filesystem stays readable — see
+[`08 § Commands`](08-‐-Development-Guide.md#commands).
+
+> **Writing to flash from new code** (e.g. storing a satellite-downlinked AOP
+> table): the driver now *survives* an interrupted erase, but keep writes short
+> and never hold the QSPI across a long blocking operation. An interrupted write
+> is no longer fatal — it costs a bring-up retry, not the board.
 
 ## Field-debugging cheatsheet
 
