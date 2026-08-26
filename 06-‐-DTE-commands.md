@@ -1049,3 +1049,36 @@ $COMCW#011;1,868100000,14,30\r
 
 For the complete table of all configurable parameters (keys, types, ranges, defaults, and detailed descriptions), see [Parameters Definition](https://github.com/arribada/linkit-v4-core/wiki/09-%E2%80%90-Parameters).
 
+## Port robustness — five defects fixed 2026-08-26
+
+Found by an autonomous bench campaign (`tests/bench/dte_campaign.py`), all fixed
+and verified before/after on hardware. They matter because the DTE port is
+reachable over BLE and USB on a **sealed** device: three of them let a malformed
+frame silence or freeze the beacon.
+
+| # | Defect | Consequence |
+|---|---|---|
+| 1 | A 4095-byte payload **froze the beacon** | Neither USB nor SWD responded — required a **physical unplug**. Denial of service through the config port |
+| 2 | An unknown key returned the **entire configuration** (163 params) instead of an error | Any operator typo dumps everything; a long enough key forces a huge reply — same root as (1) |
+| 3 | An unknown command dispatched **arbitrarily** — 11 replies out of 12 carried *another* command's name | `DTECommand command;` was uninitialised and the switch ran on it. Destructive actions were luckily gated by `if (!error_code)` |
+| 4 | A truncated length field produced **no reply at all** | The host blocks forever |
+| 5 | `size_t length;` uninitialised + `sscanf` return ignored | Undefined length parsing |
+
+**Shared root of (1) and (2).** The KEY_LIST decoder dropped unknown keys without
+recording them — the comment claimed "logged and skipped", they were not even
+logged. A list whose keys were *all* unknown therefore arrived **empty**, which is
+indistinguishable from an empty list, and an empty list means "give me
+everything". Fix: the decoder records rejected keys and the handler tells "nothing
+asked" apart from "nothing recognised", replying `PARAM_KEY_UNRECOGNISED` (6).
+
+### Two rules when testing this port
+
+- **`$O;` acknowledges the FRAME, not the command.** `COMCW` on a KIM2 build
+  replies `$O;COMCW#...;1,CW not supported on this module` — frame accepted,
+  command refused via the status. A test asserting "any `$O;` means success" is
+  wrong.
+- **The bridge escape is `+++` FOLLOWED BY A TERMINATOR** (`+++\r`).
+  `gentracker.cpp` compares a **complete line** returned by `usb.read_line()`,
+  which only completes on `\r`/`\n`. A bare `+++` stays in the buffer and the
+  bridge never closes — the beacon stays captive, with both the `%` console and
+  the DTE stop command swallowed. Expected reply: `[BRIDGE OFF]`.

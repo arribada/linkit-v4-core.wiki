@@ -61,6 +61,32 @@ When the UW detector confirms a state change, services react as follows:
 - **Submerged**: cancels ongoing acquisition, suspends scheduling
 - **Surfaced**: resumes acquisition
 
+### A.2.1 Verified on hardware (2026-08-26)
+
+Measured on the KIM board with `%DIVE` / `%SURFACE` and `%SCHED`
+([`08 § Commands`](08-‐-Development-Guide.md#commands)):
+
+| Phase | ARGOSTX | GNSS |
+|---|---|---|
+| before dive | `59000ms (already-initiated)` | `0ms (scheduled)` |
+| after `%DIVE` | **`none(descheduled)`** | **`none(descheduled)`** |
+| after `%SURFACE` | `59000ms (scheduled)` | `0ms (scheduled)` |
+
+`DRY_TIME_BEFORE_TX` confirmed at two points: `60s -> 58000ms` vs `5s -> 3000ms`.
+The dive also logs the v3 grid filler:
+`GNSS NO_FIX cached — will TX as 0xFF heartbeat`.
+
+> **Reading the gate correctly.** Submerging a service that was merely *scheduled*
+> (not mid-cycle) cancels its task **without** going through `reschedule()`, so no
+> new decision is recorded and the reason is `descheduled`, not `underwater`. Both
+> mean the same thing — **no deadline left**. A check that demands `underwater`
+> alone reports "the beacon transmits underwater" on a device that is correctly
+> silent; that false blocker was raised twice before the criterion was widened.
+
+**Scope**: this proves the **scheduler** defers TX by the dry time. It does not
+prove radio silence across the window — that would need asserting no `TX START`
+appears for the whole delay.
+
 ## A.3 Detection source
 
 Only **SWS analog** is supported. Previous sources (pressure, GNSS, SWS+GNSS) have been removed. The `UNDERWATER_DETECT_SOURCE` parameter (UNP10) has been retired — detection is enabled via `UNDERWATER_EN` (UNP01) alone.
