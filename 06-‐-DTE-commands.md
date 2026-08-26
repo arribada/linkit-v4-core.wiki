@@ -223,6 +223,10 @@ $STATR#00A;ART02,IDT03\r       # Read specific keys
 | POT03 | BATT_SOC | Battery state of charge (%) |
 | POT06 | BATT_VOLTAGE | Battery voltage (V) |
 | SYT01 | RTC_CURRENT_TIME | Live RTC value (Unix timestamp) |
+| PPT01 | SAT_AOP_VALID | Stored AOP bulletin usable (see [Prepass / AOP gating](#prepass--aop-gating-firmware-2026-08)) |
+| PPT02 | SAT_AOP_AGE_S | Age of the stored AOP bulletin (s) |
+| PPT03 | SAT_NEXT_PASS_TS | Next computed satellite pass (Unix timestamp, 0 = none) |
+| PPT04 | SAT_LAST_PASS_TS | Last satellite pass used (Unix timestamp, 0 = none) |
 
 ---
 
@@ -354,7 +358,7 @@ $ERASE#001;3\r
 
 ## PASPW -- Write Pass Prediction Data
 
-Upload base64-encoded AOP satellite pass prediction data. Updates `ARGOS_AOP_DATE` (ART03).
+Upload base64-encoded AOP satellite pass prediction data.
 
 ```
 $PASPW#LEN;<base64_encoded_prepass_data>\r
@@ -362,6 +366,89 @@ $PASPW#LEN;<base64_encoded_prepass_data>\r
 ```
 
 Verify: `$PARMR#005;ART03\r`
+
+### Contract (what the firmware actually does)
+
+| Behaviour | Detail |
+|---|---|
+| **Full replacement, not a merge** | The uploaded bulletin replaces the stored AOP set outright. A "freshest wins per satellite" merge was implemented and then **removed**: the store ships with a *factory-default* AOP set dated **October 2021**, and the merge let that default beat a genuinely uploaded bulletin whenever the upload was older — the opposite of the intent. A merge only becomes meaningful once satellite downlink provides a second real source. |
+| **`ARGOS_AOP_DATE` (ART03)** | Set to the **most recent** bulletin date across all uploaded records; records with `year == 0` are skipped. |
+| **Rejection** | `$N;PASPW#001;3` (INCORRECT_DATA) if the payload fails to decode **or** if it decodes to **zero records**. The configuration store is left untouched in both cases — a rejected upload never destroys the AOP you already had. |
+| **Commit** | On success the store is written and `save_params()` is called immediately, so ART03 survives a reboot. |
+
+---
+
+## Prepass / AOP gating (firmware 2026-08)
+
+What changed for a host interface: prepass gating is no longer tied to
+`ARGOS_MODE`. It used to exist **only** as `ARGOS_MODE=PASS_PREDICTION` (ARP01=1),
+so "transmit only when a satellite is overhead" could not be combined with
+DUTY_CYCLE, DOPPLER or SURFACING_BURST. Mode and gating are two independent
+dimensions: the mode says *what and when* to transmit, prepass says *whether a
+satellite is listening*.
+
+- `SAT_PREPASS_EN` (**PPP07**) enables gating on **any** mode.
+- `ARGOS_MODE=PASS_PREDICTION` is unchanged and still means "LEGACY + prepass".
+  **No migration is required** and none should be offered — beacons already
+  configured that way keep working exactly as before.
+
+**The beacon is never left silent.** Whenever a window cannot be computed the
+firmware falls back to **periodic** transmission rather than transmitting
+nothing. That covers: no AOP record stored, RTC not set, bulletin undated,
+bulletin older than `SAT_AOP_MAX_AGE_DAYS`, no computable pass, and a next window
+further away than `SAT_PREPASS_MAX_WAIT_S`.
+
+### Configuration keys (`PARMR` / `PARMW`)
+
+| Key | Name | Type | Range | Default | Meaning |
+|-----|------|------|-------|---------|---------|
+| PPP07 | SAT_PREPASS_EN | BOOL | 0/1 | 0 | Wait for a satellite pass before transmitting, whatever the Argos mode. |
+| PPP08 | SAT_AOP_MAX_AGE_DAYS | UINT | 1-90 | 14 | Bulletin shelf life. Past this the orbital elements have drifted too far; the device reverts to periodic TX. |
+| PPP09 | SAT_PREPASS_MAX_WAIT_S | UINT | 0-604800 | 0 | Longest acceptable wait for the next pass. `0` = no cap. A window beyond this is ignored and the device transmits periodically. |
+
+```
+$PARMR#011;PPP07,PPP08,PPP09\r
+→ $O;PARMR#01A;PPP07=0,PPP08=14,PPP09=0\r
+
+$PARMW#011;PPP07=1,PPP08=21\r
+→ $O;PARMW#000;\r
+```
+
+### Status keys (`STATR`, read-only)
+
+Returned by a no-argument `$STATR#000;\r` along with every other `*T*` key, or
+requested explicitly.
+
+| Key | Name | Type | Meaning |
+|-----|------|------|---------|
+| PPT01 | SAT_AOP_VALID | BOOL | `1` when the stored bulletin is currently usable. |
+| PPT02 | SAT_AOP_AGE_S | UINT | Age of the stored bulletin, in seconds. |
+| PPT03 | SAT_NEXT_PASS_TS | UINT | Unix timestamp of the next computed pass, `0` if none. |
+| PPT04 | SAT_LAST_PASS_TS | UINT | Unix timestamp of the last pass used, `0` if none. |
+
+```
+$STATR#017;PPT01,PPT02,PPT03,PPT04\r
+→ $O;STATR#02A;PPT01=0,PPT02=0,PPT03=0,PPT04=0\r
+```
+
+> **`PPT01=0` has four distinct causes and the interface should not conflate
+> them** — the firmware log names which one applies:
+>
+> | Cause | What the operator must do |
+> |---|---|
+> | `AUCUN_ENREGISTREMENT` — no AOP stored | Upload a bulletin with `PASPW`. |
+> | `RTC_NON_REGLEE` — clock not set | Set the clock (`RTCW`) or wait for a GNSS fix. Re-uploading AOP will **not** help. |
+> | `DATE_ABSENTE` — bulletin carries no usable date | Upload a properly dated bulletin. |
+> | `PERIME` — older than PPP08 | Upload a fresh bulletin (or raise PPP08). |
+>
+> `PPT02` is meaningless in the `RTC_NON_REGLEE` and `DATE_ABSENTE` cases: with
+> no reliable clock, an age cannot be computed. Do not display it as `0 s`
+> alongside a limit — that reads as "brand new" and is exactly the confusion this
+> split was introduced to remove.
+
+> **Satellite-downlinked AOP (allcast) is NOT handled here.** It lives on a
+> separate branch and is not merged. The only AOP source today is this `PASPW`
+> upload. See [Satellite Communication](11-%E2%80%90-Satellite-Communication).
 
 ## SATTX -- Manual Argos Transmit
 Trigger a test satellite transmission. The response is asynchronous (sent after TX completes via KineisEventTxComplete).
