@@ -343,6 +343,11 @@ Connect to the CDC port with any serial terminal and send one command per line.
 | `%FLASH` | `init=<0/1> status=<hex> qe=<0/1> wip=<0/1>` — IS25 bring-up state and status register |
 | `%FLASH SWRST` | Exercise the JEDEC software reset (`RSTEN`+`RST`) on real silicon, then re-read the JEDEC ID. **Non-destructive**: quad mode is re-asserted if the reset cleared it |
 | `%LB` | `coherent=<0/1> lb=<n> crit=<n>` — verdict of `check_battery_thresholds()` |
+| `%OTA` | `incomplete=<0/1> sent=<n>/<n>` — transfer state |
+| `%OTA START <size>` | Begin a `GPS_CONFIG` transfer of `<size>` bytes (multiple of 4). The firmware generates the payload and its CRC32 itself, so `%OTA END` can actually verify |
+| `%OTA DATA <n>` | Write the next `<n>` bytes of that payload |
+| `%OTA END` | `complete_file_transfer()` — real CRC32 check |
+| `%OTA ABORT` | `abort_file_transfer()` |
 
 ### `%FLASH` and `%LB` — why they exist
 
@@ -361,6 +366,45 @@ pollute the DTE response stream). The `LB_THRESHOLD`/`LB_CRITICAL_THRESH`
 coherence warning fired by `PARMW` therefore reaches `system.log` but **never the
 console** — a test watching the console concludes, wrongly, that nothing fired.
 `%LB` returns the verdict from the same branch that emits the warning.
+
+### `%OTA` — driving the updater without a phone
+
+The interesting OTA behaviour is not the transport, it is what
+`ConfigurationState::exit()` does to a transfer that is still open. Two outcomes
+must be distinguished, and getting it wrong is expensive in opposite directions:
+
+| Transfer state | Required behaviour on config exit | Cost of getting it wrong |
+|---|---|---|
+| Started, not fully received | **Abort it** | The `LFSFile` handle leaks and `start_file_transfer()` throws `OTA_TRANSFER_ALREADY_IN_PROGRESS` for every later transfer, until a reboot |
+| Fully received, awaiting apply | **Leave it alone** | `abort_file_transfer()` erases the staged firmware header — a good update is silently destroyed before `apply_file_update()` runs |
+
+They look identical from outside the updater: a successful
+`complete_file_transfer()` deliberately does **not** clear the transfer state,
+because `apply_file_update()` still needs it — and for `MCU_FIRMWARE` that call
+is *posted on the scheduler*, so it has not run yet. `m_file_size != 0` therefore
+matches both. `OTAFileUpdater::is_transfer_incomplete()` exists to separate them,
+and `exit()` gates the abort on it.
+
+`%OTA` drives the updater directly with `OTAFileIdentifier::GPS_CONFIG`, which is
+a plain LittleFS file: it never touches the firmware region and never reboots the
+board. A run that proves both rules:
+
+```
+%CFG
+%OTA START 2048      -> %OTA OK start size=2048 crc=9F5EDD58
+%OTA DATA 1024       -> %OTA OK data sent=1024/2048
+%OTA                 -> %OTA incomplete=1 sent=1024/2048
+%OP                                  # leaving config must abort it
+%CFG
+%OTA                 -> %OTA incomplete=0 ...
+%OTA START 512       -> %OTA OK ...   # proves the transfer really was released
+%OTA DATA 512 ; %OTA END -> %OTA OK end
+%OTA                 -> %OTA incomplete=0
+%OP                                  # this one must NOT be aborted
+```
+
+The second `%OTA START` is the functional half of the proof: without the abort it
+would fail with `OTA_TRANSFER_ALREADY_IN_PROGRESS`.
 
 ### `%SCHED` — why it exists
 
