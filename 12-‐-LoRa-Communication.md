@@ -28,7 +28,7 @@ Complete reference for the **LoRa terrestrial communication subsystem** (RAK3172
 | **Sensor packet** | 5-bit self-describing mask, capped at 184 useful bits | 6-bit mask, AXL always includes die temp (budget permitting) |
 | **Duty-cycle regulation** | None — Argos has its own ground-segment policy | **ETSI EN 300 220 enforced by RAK3172** (`AT+DCS=1`): 1 % on g1/g4, 0.1 % on g2, 10 % on g3 |
 | **Adaptive Data Rate (ADR)** | N/A | Optional (`LORA_ADR`, default off for mobile turtle) |
-| **TX cost (per packet, max payload)** | ~210 µAh per Doppler TX (Argos) | ~3.3 mAh at SF7/14 dBm for 100 ms; ~120 mA peak |
+| **TX cost (per packet, max payload)** | ~210 µAh per Doppler TX (Argos) | ~3.3 **µAh** at SF7 for 100 ms (120 mA × 0.1 s); ~120 mA peak |
 | **Pass scheduling** | PASS_PREDICTION (mode 1) with AOP data | Any time — `LORA_DCS` enforces inter-TX gap |
 | **Rate limiter (RLP01-03)** | Applies | Does **not** apply (rate limiter is Argos-only in current firmware) |
 
@@ -198,6 +198,92 @@ Le chemin **cold-boot** (module RAK3172 totalement éteint, pas de standby Stop2
 Le **wake depuis standby Stop2** (cycle nominal entre 2 surfaces) reste à ~10 ms — déjà optimal, non touché.
 
 **Sécurité conservée** : si le RAK3172 est lent à booter (froid, alim faible), les 8 retries à 400 ms d'attente active absorbent un boot jusqu'à ~3 s ; au-delà on tombe en `state_error` après ~5.9 s (vs ~11 s avant — fail-fast amélioré quand le module est vraiment HS).
+
+---
+
+## Moored Mode — adaptive cadence for boat trackers (2026-08)
+
+A vessel spends most of its life stationary: alongside, at anchor, on a buoy.
+Pushing an identical position every minute burns battery and ETSI duty-cycle
+for zero information. `MooredModeService` detects that and stretches both the
+GNSS acquisition period and the TX interval until the boat moves again.
+
+- **Parameter reference**: [09 — Parameters → Moored vs Underway
+  Mode](09-‐-Parameters.md#moored-vs-underway-mode-2026-08-cyprus-boat-tracker)
+- **How to choose the values** (radius, cadence, accelerometer debounce, profiles,
+  common misconfigurations, commissioning checklist): [09 — Parameters →
+  Configuring moored mode](09-‐-Parameters.md#configuring-moored-mode)
+
+What follows is the LoRa-specific half.
+
+### The heartbeat carries a position (MRP08)
+
+While moored, the GNSS cadence is stretched — so the depth pile is empty when
+the TX timer fires, and `LoRaTxService::process_status_burst()` runs. Before
+this change that path could only send a **STATUS-PURE** frame (battery volts,
+no position) on a periodic tracker: the "most recent cached position" branch
+was gated behind `m_status_burst_count > 0`, a counter that only ever advances
+inside a `SURFACING_BURST` phase-1, so it was unreachable in `LEGACY` /
+`DUTY_CYCLE`.
+
+`MOORED_TX_LAST_POS` (**MRP08**, default true) opens that branch when the
+classifier is engaged. The hourly heartbeat then carries the most recent of the
+last GPS fix and the last Fastloc/degraded PVT, as the ordinary **SENSOR**
+packet (`build_sensor_packet`) — **no new frame type, no backend change**. The
+battery field is refreshed at send time, so the frame still reports live volts
+with a cached position.
+
+Both `MRP00` and `MRP08` default in a way that leaves existing LoRa turtle
+deployments byte-identical: the branch is unreachable unless moored detection
+is explicitly enabled.
+
+### Duty cycle
+
+With `LORA_DCS_ENABLE=ON` (mandatory in the EU — see the cheatsheet above),
+stretching `MRP06` to an hour puts the tracker far below the 1 % g1 budget
+while moored, which is exactly the headroom you want available for the burst of
+position reports when the boat gets under way.
+
+### ADR stays off
+
+`LORA_ADR` (LRP11) must remain 0 even though a moored vessel *looks* static to
+the network server. ADR would ratchet the data rate down while alongside, and
+the boat would then leave the berth on a DR tuned for a stationary tracker
+under a known gateway.
+
+### Bench validation — no antenna, no boat
+
+Build with the bench console (`--bench` implies `--debug`), then drive the
+classifier with injected fixes over USB-CDC:
+
+```
+./scripts/build_linkitv4_lora_cyprus.sh --clean --bench
+```
+
+```
+%OP
+%MOORED                       # en=1 state=UNDERWAY ref=0 still=0/3 ...
+%GPS 34.7500 33.0300          # plants the reference anchor
+%GPS 34.7500 33.0300          # still 1/3
+%GPS 34.7500 33.0300          # still 2/3
+%GPS 34.7500 33.0300          # -> MOORED
+%MOORED                       # state=MOORED d_last_fix=0.0 m
+%SCHED                        # GNSS and LORATX periods must have stretched
+%GPS 34.7550 33.0300          # ~550 m -> UNDERWAY + immediate TX
+%SCHED                        # periods back to ARP11 / ARP05
+```
+
+`%MOORED` reports `en / state / ref / still / motion / radius / holdoff` plus
+the live distance from the anchor — it is what makes calibrating `MRP01` and
+the `AXP03`/`AXP04` accelerometer threshold a measurement rather than a guess.
+
+### The one thing that needs real hardware
+
+Everything above validates by injection. The accelerometer threshold does not:
+`AXP03`/`AXP04` have to be set above the berth's roll and below a genuine
+departure. Too sensitive and swell trips an exit every `MRP04`; too coarse and
+the tracker waits for the next scheduled fix (up to `MRP05`) to notice the boat
+left. Calibrate on the water, watching `%MOORED`'s `motion=` counter.
 
 ---
 
@@ -976,12 +1062,21 @@ cmake -DLORA_DCS_ENABLE=OFF ...
 |-------|----------|---------|--------|
 | Sleep (underwater) | ~95% du temps | ~3µA (nRF52840 + SWS) | minimal |
 | RAK3172 standby | entre TX | 1.7µA | minimal |
-| Wake from standby | 10ms | ~10mA | 0.03 mAh |
-| TX at SF7/+16dBm | ~100ms | ~120mA | 3.3 mAh |
-| GPS acquisition | 5-30s | ~25mA | 35-210 mAh |
-| **Total per cycle** | | | **~40-215 mAh** |
+| Wake from standby | 10ms | ~10mA | 0.03 µAh |
+| TX at SF7/+16dBm | ~100ms | ~120mA | 3.3 µAh |
+| GPS acquisition | 5-30s | ~25mA | 35-210 µAh |
+| **Total per cycle** | | | **~40-215 µAh** |
 
-Avec une batterie 700mAh et 4 surfacings/jour : **~180 jours** d'autonomie estimée (hors courant de fuite et température).
+> **Unit correction (2026-08).** This column previously read **mAh** throughout.
+> The arithmetic settles it: 120 mA × 0.1 s = 12 mA·s = **3.3 µAh**, not 3.3 mAh
+> — the whole column was off by a factor of 1000. The *ratios* were right (a GPS
+> acquisition still costs 10-60× a TX, which is the premise of
+> [moored mode](#moored-mode--adaptive-cadence-for-boat-trackers-2026-08)), but
+> anyone sizing a battery from the absolute figures would have concluded a
+> 700 mAh cell could not survive a single day. Figures remain estimates from
+> datasheet currents — measure on the bench before committing to a deployment.
+
+Avec une batterie 700mAh et 4 surfacings/jour : **~180 jours** d'autonomie estimée (hors courant de fuite et température). Note that this figure does **not** follow from the per-cycle column above (4 × 215 µAh ≈ 0.86 mAh/day would give years): the deployment life is dominated by the ~3 µA sleep floor, not by the acquisition/TX cycles.
 
 ---
 

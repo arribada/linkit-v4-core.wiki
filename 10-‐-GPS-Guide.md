@@ -392,7 +392,7 @@ Without these, noinit timestamps stamped in virtual epoch (~uptime seconds) woul
 
 `m10qasync.cpp` has an explicit `RTC ≥ year 2000` guard on the ANO staleness math (`GNP44 GNSS_ANO_STALE_DAYS`). Without this, a virtual-RTC stamp (~uptime seconds) would compare against `last_ano_save_rtc` from a previous real-RTC session, producing a "23 trillion days old" delta and spuriously rejecting fresh ANO blobs.
 
-For the **sealed-device hardening architecture** (boot-fail counter, exception barriers, POF handler, WDT, defense-layers summary), see [07 — Architecture § Sealed-device hardening](07-‐-Architecture.md#sealed-device-hardening). For cooldown gates, see [13 — Underwater & Behavioral Modes § Part D](13-‐-Underwater-and-Behavioral-Modes.md#part-d--surface-cycle-cooldown). For the rolling rate limiter, see [11 — Satellite Communication § Part E.4](11-‐-Satellite-Communication.md#e4-rolling-rate-limiter--applies-to-all-tx).
+For the **sealed-device hardening architecture** (boot-fail counter, exception barriers, POF handler, WDT, defense-layers summary), see [07 — Architecture § Sealed-device hardening](07-‐-Architecture.md#sealed-device-hardening). For cooldown gates, see [13 — Underwater & Behavioral Modes § Part D](13-‐-Underwater-and-Behavioral-Modes.md#part-d--surface-cycle-cooldown). For the rolling rate limiter, see [11 — Satellite Communication § Part E.4](11-‐-Satellite-Communication.md#e4-rolling-rate-limiter--applies-to-all-tx-rlp01rlp03).
 
 ---
 

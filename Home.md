@@ -13,6 +13,7 @@ LinKit v4 Core is a multi-sensor wildlife tracker firmware running on nRF52840 (
 - Optional sensors: pressure (LPS28DFW), accelerometer (BMA400), thermistor (NTC), ambient light (LTR-303), pH (OEM), sea-temp (RTD/TSYS01), CDT, camera trigger
 - **Underwater Detection** — Saltwater switch (SWS analog with auto-calibration, 5-level surface detection, 12 safety mechanisms)
 - **HAULED-Mode auto-detection** — comm-override when animal is hauled out / inactive
+- **MOORED-Mode auto-detection** (boat trackers) — stretches the GNSS and TX cadence while a vessel stays put (GNSS displacement + accelerometer sentinel), back to full rate the moment it moves. See [09 — Parameters → Configuring moored mode](09-‐-Parameters.md#configuring-moored-mode)
 - **Rolling rate limiter** — opt-in TX budget cap (RLP01–RLP03)
 - **Geofencing Zones** — circular zone with out-of-zone detection and alternate Argos config
 - **Low Battery Management** — alternate GNSS/Argos params + critical shutdown

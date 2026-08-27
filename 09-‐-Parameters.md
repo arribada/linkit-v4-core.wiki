@@ -34,7 +34,10 @@ legacy keys; provisioning tools should map them to the active equivalents.
 | **`DUTY_CYCLE` mode: the factory default mask is `0x000000`** | Selecting `ARGOS_MODE=DUTY_CYCLE` (ARP01=3) without also setting ARP18 enables no hour at all, and the tag never transmits. Same for LBP05 in low-battery mode. Since 2026-08 the firmware says so explicitly in the log (`DUTY_CYCLE mask is 0x000000 — no hour is enabled`) instead of going silently dark, but it does **not** override your mask. |
 | **`RATE_LIMIT_WINDOW_S` (RLP02) above ~49.7 days** | The reschedule delay is computed in 32-bit milliseconds. Windows over 4294967 s used to wrap and turn a very long wait into a near-immediate one — the inverse of the limiter's purpose. Now clamped, but there is no sane reason to configure a window that long. |
 | **Keep `LB_THRESHOLD` (LBP02) > `LB_CRITICAL_THRESH` (LBP12)** | Both are SOC percentages accepting 0..100 *independently*, and nothing in the parameter table catches an inverted pair. The asynchronous shutdown (`BatteryMonitorEventVoltageCritical` → `BatteryCriticalState`) is **not** gated and still fires at LBP12 — what you lose is the **pre-transmission** guard in `ArgosTxService`/`LoRaTxService`, which is nested inside `if (is_lb)` and refuses to start a high-current TX on an already-critical battery. With LBP02 ≤ LBP12 that guard never runs. The firmware warns at boot and on every `PARMW` (`system.log`); it does not block the write. |
-| **Re-provision after flashing across a config-version bump** | The device keeps only `ARGOS_DECID`/`ARGOS_HEXID` and factory-resets everything else — see [Firmware upgrade note](#firmware-upgrade-note-config-versions-0x1f--0x20-2026-07). **Never OTA-update deployed animals across a bump.** |
+| **MOORED on: arm the accelerometer BEFORE `MRP00`** | `AXP03` (wake threshold) defaults to **0.0**, and `AXLSensorService::sensor_init()` installs the wake-on-motion handler only when threshold *and* duration are non-zero with `AXP01=1`. Enable `MRP00` without that (or without `GNP26=1`) and the tracker has no sentinel: the only way out of the slow moored cadence is the next scheduled fix, i.e. up to `MRP05` blind — an hour or more of a boat under way going unreported. See [Configuring moored mode](#configuring-moored-mode). |
+| **MOORED on: never `MOORED_AXL_HOLDOFF_S` (MRP04) = 0 on the water** | Swell trips the accelerometer; every trip drives an exit plus an immediate GNSS acquisition via GNP26, then a re-entry. With no hold-off that loop runs continuously and cancels the entire saving. 0 is a bench-only value. |
+| **MOORED on: base params are the UNDER-WAY cadence** | `ARP05`/`ARP11` are what the tracker uses when moving; `MRP06`/`MRP05` replace them only while moored. Writing the slow values into the base params gives the exact inverse of the intended behaviour, with no error anywhere. |
+| **Re-provision after flashing across a config-version bump** | The device keeps only `ARGOS_DECID`/`ARGOS_HEXID` and factory-resets everything else — see [Firmware upgrade note](#firmware-upgrade-note-config-versions-0x1f--0x20). **Never OTA-update deployed animals across a bump.** |
 
 ---
 
@@ -125,14 +128,37 @@ Kineis KMAC **BLIND** profile (2026-07, config version 0x20): the satellite modu
 
 See [11 — Satellite Communication → BLIND MAC profile](11-%E2%80%90-Satellite-Communication#blind-mac-profile-module-owned-retransmission) for the behavior details.
 
-## Firmware upgrade note (config versions 0x1F / 0x20, 2026-07)
+## Firmware upgrade note (config versions 0x1F / 0x20)
 
-Current config version: **0x20** (`0x1c07e800 | 0x20`, `config_store.hpp`). Two bumps in 2026-07:
+Current config version: **0x20** (`0x1c07e800 | 0x20`, `config_store.hpp`).
 
-- **0x1F**: ARP36/ARP37 (`ARGOS_TX_NO_FIX_POLICY` / `ARGOS_LAST_KNOWN_MAX_AGE_S`) removed from the serialized config set — slots 223/224 back to reserved. (Required: the June builds serialized ARP36/37 *without* a version bump, so sequential deserialization could silently misalign every param after slot 222 on a cross-generation upgrade.)
-- **0x20**: added the BLIND MAC profile params `ARGOS_BLIND_EN`/`ARGOS_BLIND_RETX_NB`/`ARGOS_BLIND_RETX_PERIOD_S` (ARP44/45/46, slots 243-245).
+- **0x1F** (2026-07): ARP36/ARP37 (`ARGOS_TX_NO_FIX_POLICY` / `ARGOS_LAST_KNOWN_MAX_AGE_S`) removed from the serialized config set — slots 223/224 back to reserved. (Required: the June builds serialized ARP36/37 *without* a version bump, so sequential deserialization could silently misalign every param after slot 222 on a cross-generation upgrade.)
+- **0x20** (2026-07): added the BLIND MAC profile params `ARGOS_BLIND_EN`/`ARGOS_BLIND_RETX_NB`/`ARGOS_BLIND_RETX_PERIOD_S` (ARP44/45/46, slots 243-245).
+- **0x20 kept** (2026-08) for slots 246-252 (orthogonal prepass + statuses) and again for slots 253-262 (moored mode, `MRP00`..`MRP08` + `MRT01`).
 
-**Consequence of flashing across a config-version bump:** on first boot the device keeps **only** `ARGOS_DECID`/`ARGOS_HEXID` and **resets every other parameter to factory defaults**. Full **re-provisioning over BLE is required after flashing**. **Never OTA-update deployed animals across a version bump** — they would come back up on factory parameters with no way to re-provision them in the field.
+### When to bump, and when not to
+
+| Change | Bump? |
+|---|---|
+| Parameters **appended at the end** of the table | **No.** Records are fixed-size and key-checked. Re-reading an older `config.dat` simply hits EOF on the new entries; `deserialize_config_entry()` returns false, the loop applies each default and **continues**, then rewrites the file. Every existing value is preserved. |
+| An existing slot **removed or moved** | **Yes, mandatory.** Sequential deserialization would misalign and silently corrupt every parameter after it — this is exactly what ARP36/37 did in 2026-06. |
+| A parameter's **type (variant index) changed** | **Yes.** The variant-index check resets that one param, but a size/type change in the middle of the file is a moved slot in disguise. |
+
+**Consequence of an actual bump:** on first boot the device keeps **only**
+`ARGOS_DECID`/`ARGOS_HEXID` and **resets every other parameter to factory
+defaults**. Full **re-provisioning over BLE is required after flashing**.
+**Never OTA-update deployed animals across a bump** — they would come back up on
+factory parameters with no way to re-provision them in the field.
+
+> ⚠️ **LoRa deployments: the recovery list does not cover you.** The two params
+> preserved across a bump are the *Argos* identifiers. `LORA_DEVEUI`,
+> `LORA_APPKEY`, `LORA_DEVADDR`, `LORA_APPSKEY` and `LORA_NWKSKEY` (LRP01-LRP06)
+> are **not** in that list, so a bump wipes the LoRaWAN credentials and the
+> device never rejoins the network — silently, with no error anywhere. This is
+> the main reason the "append without bumping" rule above is a rule and not a
+> preference. Extending `deserialize_config()`'s protected set to those five
+> keys would make a future genuine bump survivable; until then, treat any bump
+> on a deployed LoRa fleet as a full re-provisioning operation.
 
 ## No-Fix Behavior
 
@@ -763,6 +789,283 @@ substituting battery-saving params.
 | HMP11 | HAULED_TR_NOM | 7200 | Override `TR_NOM` (TX interval, seconds) while hauled. |
 | HMP12 | HAULED_GNSS_EN | false | Override `GNSS_EN` while hauled. |
 | HMP13 | HAULED_GNSS_STRAT | 1 (REUSE_LAST) | GNSS strategy (`BaseGnssStrategy`): 0=FRESH (acquire new fix), 1=REUSE_LAST (use cached fix up to `GNP50` age), 2=OFF (Doppler-only). When OFF, `HMP12` is ignored. |
+
+# Moored vs Underway Mode (2026-08, Cyprus boat tracker)
+
+Auto-detects a stationary vessel — alongside, at anchor, on a mooring buoy —
+and stretches both the GNSS acquisition period and the TX interval while it
+stays put. Same override shape as HAULED above, so the priority cascade becomes
+**LOW_BATTERY > HAULED > MOORED > OUT_OF_ZONE > NORMAL**. MOORED sits above
+OUT_OF_ZONE on purpose: a vessel lying still far from its zone should stay
+economical.
+
+**Why the GNSS period and not just the TX interval.** On this platform a GNSS
+acquisition (M10Q, ~25-30 mA for 10-60 s) costs 10 to 100× more than a LoRa TX
+(~120 mA for ~100 ms). Throttling transmissions alone saves almost nothing —
+the acquisitions are the bill. `MRP05` is the parameter that actually moves the
+battery; `MRP06` mostly buys back ETSI duty-cycle headroom.
+
+Detection logic (`core/services/moored_mode_service.cpp`):
+- UNDERWAY → MOORED: `MOORED_ENTER_FIXES` consecutive fixes within
+  `MOORED_RADIUS_M` of a **fixed reference anchor**.
+- MOORED → UNDERWAY: one fix outside the radius, **or** a fix reporting
+  `gSpeed > 1 m/s` (`MooredModeService::UNDERWAY_SPEED_MMS`, a hard "manifestly
+  under way" exit), **or** `MOORED_EXIT_EVENTS` accelerometer wake-ups
+  (debounced by `MOORED_AXL_HOLDOFF_S`).
+
+The reference anchor is **not** re-centred while the vessel is stationary, and
+that is the whole point: a boat creeping 30 m per fix stays "inside the radius"
+relative to its previous position forever, but accumulates against a fixed
+point and eventually crosses it. Re-centring on every fix would let the anchor
+follow a dragging vessel out of the bay while still reporting "moored". The
+anchor is replanted only when a fix is judged to be movement.
+
+Only `GPSEventType::FIX` feeds the classifier. Fastloc, CloudLocate and
+degraded PVT carry accuracy far coarser than a sensible `MRP01`, and would read
+as movement on a boat that never left its berth.
+
+State (flag, anchor, counters) persists in `.noinit` RAM with CRC16. Cold boot
+conservatively resets to UNDERWAY — the device waits for evidence before
+substituting battery-saving params.
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| MRP00 | MOORED_DETECT_EN | false | Master enable. While false the classifier accumulates no state at all, so every existing deployment is byte-identical. |
+| MRP01 | MOORED_RADIUS_M | 150 | Stationarity radius (metres, 10..10000) around the reference anchor. Floored at 10 m in firmware — below that, GNSS noise alone on a stationary receiver reads as movement and the tracker never settles. |
+| MRP02 | MOORED_ENTER_FIXES | 3 | Consecutive stationary fixes before MOORED engages. The very first fix of a deployment only plants the anchor and counts for nothing. |
+| MRP03 | MOORED_EXIT_EVENTS | 2 | Accelerometer wake-ups needed to leave MOORED. 1 would trip on a single wave. |
+| MRP04 | MOORED_AXL_HOLDOFF_S | 900 | Minimum interval between two wake-up-driven exits, 0..86400 s. **Do not set to 0 on the water**: swell trips the accelerometer, every trip costs a GNSS acquisition (via `GNP26`), and the economy evaporates. 0 is a bench-only setting. Capped at 24 h — a hold-off longer than `MRP05` is pointless, the scheduled acquisition catches the movement first. |
+| MRP05 | MOORED_DLOC | 3600 (1 h) | GNSS acquisition period while moored — substitutes `ARP11` (`DLOC_ARG_NOM`). Same AQPERIOD code table as `ARP11`, so 1 h / 2 h / 3 h / 4 h / 6 h / 12 h / 24 h are all available. |
+| MRP06 | MOORED_TR_NOM | 3600 | TX interval while moored — substitutes `ARP05` (`TR_NOM`). Shares `TR_NOM`'s 30 s floor but not its 1200 s ceiling; going well beyond it is the point. **Hard-capped at 86400 s (24 h)**, and not for cosmetic reasons: `LoRaTxScheduler::schedule_periodic()` walks forward in `period_ms` steps under an `elapsed <= 24 h` budget, so a period above 24 h overshoots in a single step and the search exits through its "no schedule found" throw — no TX planned at all. Reachable only when the candidate start time lands in the past (an RTC jump forward on GNSS sync is the realistic trigger); it could never happen before because `TR_NOM`'s own maximum is 1200 s. The cap also bounds a sealed tracker's worst-case silence to one day. |
+| MRP07 | MOORED_GNSS_EN | true | Keep acquiring GNSS while moored. Only ever **narrows** the effective enable — a deployment with `GNP01=0` or certification mode active is never switched back on. Setting it false makes the accelerometer the *only* movement oracle: a vessel under tow, or drifting on a failed mooring with little vibration, would keep reporting its stale anchor. |
+| MRP08 | MOORED_TX_LAST_POS | true | LoRa only. The moored heartbeat carries the last known position instead of a battery-only STATUS frame. Same SENSOR packet the backend already decodes — no format change. See [12 — LoRa Communication](12-‐-LoRa-Communication.md). |
+| MRT01 | MOORED_STATE | 0 | **Read-only** (via `$STATR`). 0 = UNDERWAY, 1 = MOORED. The only way to ask a sealed tracker whether it believes it is moored. |
+
+## Leaving MOORED is existing, proven firmware
+
+No new code drives the exit path, which is deliberate — it is the part whose
+failure would lose track of a boat:
+
+1. The BMA400 GEN1 wake-on-motion interrupt fires (~3.5 µA sentinel).
+2. `GNSS_TRIGGER_ON_AXL_WAKEUP` (**GNP26**) turns it into an immediate GNSS
+   acquisition (`GPSService::service_is_triggered_on_event`).
+3. The resulting fix lands outside `MRP01` → the classifier exits.
+4. `LoRaTxService::notify_peer_event` already reschedules an immediate TX on a
+   valid GNSS fix in LEGACY / DUTY_CYCLE.
+
+**So `GNP26=1` and `AXP01=1` are effectively mandatory** for a deployment
+running `MRP05` at hours. Without them the only way out of MOORED is the next
+scheduled acquisition — up to `MRP05` of latency before anyone sees the vessel
+move.
+
+A false accelerometer exit is cheap by construction: it costs **one** GNSS
+acquisition, which re-observes the vessel as stationary and re-enters MOORED
+after `MRP02` fixes. That asymmetry is why `AXP03`/`AXP04` can be set
+aggressively — but they still need calibrating above the berth's roll (see the
+`%MOORED` bench command in the LoRa page).
+
+## Configuring moored mode
+
+Three things have to be true before the mode is safe to enable, and they are
+easy to get wrong in a way that is silent until the boat is at sea.
+
+1. **The accelerometer must be armed.** `AXP03` (wake threshold) defaults to
+   **0.0**, and `AXLSensorService::sensor_init()` installs the wake-up handler
+   only when threshold **and** duration are both non-zero and `AXP01=1`. Leave
+   `AXP03` at its default and there is no sentinel at all — the only way out of
+   MOORED becomes the next scheduled acquisition, i.e. up to `MRP05` of blind
+   time. Set `AXP01`, `AXP03`, `AXP04` **and** `GNP26=1` before `MRP00=1`.
+2. **GNSS must stay on** (`MRP07=1`) unless you have a specific reason. It is
+   what notices a vessel dragging its mooring or under tow — motion an
+   accelerometer barely registers.
+3. **The base cadence must be the *under way* cadence.** `ARP05`/`ARP11` are what
+   the tracker uses when moving; `MRP06`/`MRP05` replace them only while moored.
+   A common mistake is to set the slow values in the base params and the fast
+   ones in `MRP*` — which gives exactly the opposite of the intended behaviour.
+
+### Order of operations
+
+Write the sentinel first, the master switch last. In between, the tracker
+behaves exactly as before.
+
+```
+# --- 1. Base cadence: what the boat does UNDER WAY -----------------------
+PARMW ARP01 2      # ARGOS_MODE = LEGACY (periodic)
+PARMW ARP05 60     # TR_NOM       = 60 s  TX   under way
+PARMW ARP11 60     # DLOC_ARG_NOM = 60 s  GNSS under way
+
+# --- 2. Sentinel: accelerometer + its GNSS trigger -----------------------
+PARMW AXP01 1      # AXL_SENSOR_ENABLE — sentinel, NOT a payload
+PARMW AXP03 0.15   # wake threshold (g) — MUST be non-zero, calibrate on the boat
+PARMW AXP04 5      # wake duration (samples)
+PARMW GNP26 1      # GNSS_TRIGGER_ON_AXL_WAKEUP -> immediate acquisition
+PARMW AXP05 0      # AXL_SENSOR_ENABLE_TX_MODE = OFF (keep the frame small)
+
+# --- 3. Moored behaviour -------------------------------------------------
+PARMW MRP01 150    # radius (m)
+PARMW MRP02 3      # stationary fixes to engage
+PARMW MRP03 2      # accelerometer wake-ups to leave
+PARMW MRP04 900    # anti-flapping hold-off (s)
+PARMW MRP05 3600   # GNSS every 1 h while moored
+PARMW MRP06 3600   # TX   every 1 h while moored
+PARMW MRP07 1      # keep fixing while moored
+PARMW MRP08 1      # heartbeat carries the last known position
+
+# --- 4. Arm it -----------------------------------------------------------
+PARMW MRP00 1
+```
+
+`AXP05` staying at OFF is not about the accelerometer costing power — it is
+about frame size. Enabling `AXP01` alone already takes the largest sensor packet
+from 106 bits (14 B) to 173 bits (22 B); that is still far below the 51 B
+threshold at which the RAK3172 driver bumps the data rate, so `LRP10`
+(`LORA_DR`) is left alone. Adding the accelerometer to the TX payload on top of
+other sensors is what risks crossing it.
+
+### Choosing the radius (MRP01)
+
+`MRP01` must sit **above** the receiver's own scatter at the berth and **below**
+the distance at which you would want to know the boat has moved.
+
+| | Consequence |
+|---|---|
+| **Too small** (< ~50 m) | GNSS noise alone reads as movement. The counter resets constantly, MOORED never engages, and you pay the full under-way cadence forever — with no error anywhere. Symptom: `%MOORED` shows `still=` oscillating between 0 and 1. |
+| **Too large** (> ~300 m) | The vessel can leave its berth, cross the marina and still read as "moored". Departure is then only caught by the accelerometer, or by the drift accumulating past the radius. |
+
+Two contributions to size it against:
+
+- **Receiver scatter at rest** — typically 5-15 m with a clear sky, worse against
+  a quay wall or under a flybridge. Read it directly: park the tracker, watch
+  `%MOORED`'s `d_last_fix=` over a few fixes.
+- **Swing radius** — a boat on a mooring or at anchor swings around its anchor
+  with a radius of roughly (chain scope + boat length). 30 m of chain on a 12 m
+  hull gives a ~42 m radius, i.e. **~85 m across**, and the tracker sits at the
+  far end of it. The reference anchor is planted wherever the boat happened to be
+  on the first fix, so the radius has to cover the full swing, not half of it.
+
+**150 m is a good default** for a marina berth or a short mooring. Push to
+250-300 m for an anchorage with long scope; drop to 75-100 m only for a
+finger-pontoon berth with a clear sky, and verify the scatter first.
+
+### Choosing the entry delay (MRP02 × ARP11)
+
+Time to engage = `MRP02 × ARP11`. With the defaults that is 3 × 60 s = **3
+minutes** of stillness before the tracker slows down.
+
+Raise `MRP02` if the boats routinely sit still while *not* berthed — waiting at a
+lock, a fuel dock, a fishing drift. Every such pause engages MOORED and costs
+one accelerometer trip (or one scheduled fix) to leave again. Lowering it below 3
+is rarely worth it: the entry delay is minutes, the thing it guards against is
+hours.
+
+The first fix of a deployment only plants the reference anchor and counts for
+nothing, so a cold start actually needs `MRP02 + 1` fixes.
+
+### Choosing the moored cadence (MRP05 / MRP06)
+
+This is where the battery is. Using the corrected figures from
+[12 — LoRa Communication § Power Budget](12-‐-LoRa-Communication.md#power-budget-estimate-abp--dr5--standby)
+— a GNSS acquisition is ~35-210 µAh, a TX cycle ~3.3 µAh, so **one acquisition
+costs 10 to 60 transmissions**:
+
+| Cadence | GNSS/day | TX/day | Rough energy/day |
+|---|---|---|---|
+| 60 s (under way) | 1440 | 1440 | ~50-300 mAh |
+| `MRP05` = 3600 (1 h) | 24 | 24 | ~0.8-5 mAh |
+| `MRP05` = 10800 (3 h) | 8 | 8 | ~0.3-1.7 mAh |
+
+Order of magnitude only — measure on the bench before sizing a cell. The shape
+is what matters: **going from 1 min to 1 h buys ~60×; going from 1 h to 3 h buys
+another 3×.** The first step is nearly free in operational terms; the second
+trades away resolution you may want.
+
+Pick `MRP05` from how long you are willing to be blind if the accelerometer
+misses a departure — that is the real cost, not the battery. **1 h is the sane
+default.** Go to 2-3 h only once `AXP03` has been calibrated on the water and
+`%MOORED` shows the sentinel firing reliably.
+
+`MRP05` uses the AQPERIOD code table, so only these values are accepted:
+60, 120, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 10800, 14400, 21600,
+43200, 86400 s. `MRP06` is free-form seconds, 30..86400.
+
+Keeping `MRP06 == MRP05` is the usual choice: one acquisition, one frame
+carrying it. Setting `MRP06 < MRP05` sends intermediate heartbeats carrying the
+cached position (`MRP08`) — useful if the operator wants a liveness signal more
+often than a position, and it is cheap, but it is not where the battery is.
+
+### Choosing the accelerometer debounce (MRP03 / MRP04)
+
+A moored vessel is never truly still: swell, wake from passing traffic, crew
+moving aboard. `AXP03`/`AXP04` set what the *hardware* calls motion; `MRP03` and
+`MRP04` decide what the classifier does with it.
+
+- **`MRP03`** — wake-ups required to leave. 1 trips on a single wave. 2 is the
+  default. Above 3 you start delaying real departures.
+- **`MRP04`** — minimum interval between two wake-up-driven exits. This is the
+  parameter that protects the battery when `AXP03` is set too sensitively:
+  without it, swell would trigger an exit, an immediate GNSS acquisition, a
+  re-entry, and repeat. **Never 0 on the water.** 900 s bounds the worst case to
+  ~4 acquisitions/hour — still far better than the 60/hour of the under-way
+  cadence, so even a badly calibrated threshold degrades gracefully rather than
+  cancelling the feature.
+
+A false exit is cheap **by design**: it costs one acquisition, which re-observes
+the vessel as stationary and re-enters MOORED after `MRP02` fixes. That
+asymmetry is deliberate — it means you can set `AXP03` aggressively (favouring
+"never miss a departure") and pay only in occasional wasted fixes.
+
+### Profiles
+
+| | Marina berth | Anchorage / mooring | Battery-critical | Bench |
+|---|---|---|---|---|
+| `MRP01` radius | 150 | 300 | 150 | 30 |
+| `MRP02` enter | 3 | 3 | 2 | 2 |
+| `MRP03` exit events | 2 | 2 | 3 | 1 |
+| `MRP04` hold-off | 900 | 900 | 1800 | 0 |
+| `MRP05` GNSS | 3600 | 3600 | 10800 | 300 |
+| `MRP06` TX | 3600 | 3600 | 10800 | 300 |
+| `MRP07` GNSS on | 1 | 1 | 1 | 1 |
+| `MRP08` last pos | 1 | 1 | 1 | 1 |
+
+The **bench** column is for injection testing only (`MRP04=0` and a 30 m radius
+are both unsafe on the water). The **battery-critical** column trades departure
+latency for life: up to 3 h blind if the accelerometer misses the departure.
+
+### Common misconfigurations
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Never engages; `%MOORED` shows `still=` stuck at 0 or 1 | `MRP01` below the receiver's scatter at the berth | Measure `d_last_fix=` at rest, set `MRP01` above the observed spread |
+| Engages, then never leaves until the next scheduled fix | `AXP03=0` (default) → no wake-up handler installed at all, or `GNP26=0` | Set `AXP01`/`AXP03`/`AXP04` **and** `GNP26=1` |
+| Engages and leaves constantly; no battery saving | `AXP03` too sensitive **and** `MRP04=0` | Restore `MRP04=900`, then raise `AXP03` |
+| Heartbeat carries no position (battery volts only) | `MRP08=0`, or no valid fix has ever been cached | Set `MRP08=1`; confirm at least one `GPSEventType::FIX` was logged |
+| Slow cadence while under way | Slow values written into `ARP05`/`ARP11` instead of `MRP06`/`MRP05` | Base params = under way; `MRP*` = moored |
+| Tracker goes quiet entirely | `MRP06 > 86400` rejected at write time, or `ARP01=0` (`ARGOS_MODE=OFF`) | Check `PARMR ARP01,MRP06` |
+| Position reported from the wrong place while moored | Expected: the heartbeat carries the **last known** fix, not a live one | Lower `MRP05`, or accept it — the anchor moves as soon as the vessel does |
+
+### Commissioning checklist
+
+**On the bench**, with `./scripts/build_linkitv4_lora_cyprus.sh --clean --bench`
+and the `%MOORED` / `%GPS` / `%SCHED` console
+(see [12 — LoRa Communication](12-‐-LoRa-Communication.md#bench-validation--no-antenna-no-boat)):
+
+- [ ] `%MOORED` reports `en=1` after `PARMW MRP00 1`
+- [ ] `MRP02 + 1` injected fixes at one position → `state=MOORED`
+- [ ] `%SCHED` shows the GNSS and LORATX periods actually stretched
+- [ ] The heartbeat is a SENSOR frame with a position, not STATUS-PURE
+- [ ] An injected fix beyond `MRP01` → `state=UNDERWAY` and an immediate TX
+- [ ] `%SCHED` back to `ARP11`/`ARP05`
+
+**On the water**, the part injection cannot cover:
+
+- [ ] Watch `d_last_fix=` at the berth for several fixes → confirms `MRP01`
+- [ ] Watch `motion=` through a swell → `AXP03` must not trip continuously
+- [ ] Cast off → `state=UNDERWAY` within seconds, not at the next `MRP05`
+- [ ] Berth again → `state=MOORED` after `MRP02 × ARP11`
+
+**From the ground**, on a sealed unit: `MOORED_STATE` (**MRT01**) is read-only
+via `$STATR` and reports 0 = UNDERWAY / 1 = MOORED. It is the only way to tell a
+quiet-because-moored tracker from a quiet-because-broken one.
 
 # GNSS Strategy Reuse-Last (Plan 1 step 1)
 

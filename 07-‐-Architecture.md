@@ -452,7 +452,7 @@ using BaseType = std::variant<
 static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x20;
 ```
 
-When the version code is bumped, existing devices perform a factory reset on next boot to load new defaults — **keeping only `ARGOS_DECID`/`ARGOS_HEXID`**, everything else returns to factory values. This is necessary when adding new parameters or changing default values. Consequence: **BLE re-provisioning is required after flashing across a bump; never OTA-update deployed devices across one** (see [09 — Parameters → Firmware upgrade note](09-%E2%80%90-Parameters#firmware-upgrade-note-config-versions-0x1f--0x20-2026-07)).
+When the version code is bumped, existing devices perform a factory reset on next boot to load new defaults — **keeping only `ARGOS_DECID`/`ARGOS_HEXID`**, everything else returns to factory values. This is necessary when a slot is **removed or moved**, or a parameter's type changes — **not** when parameters are merely appended at the end of the table, where the fixed-size, key-checked record format lets an older `config.dat` be re-read with every existing value intact. Consequence: **BLE re-provisioning is required after flashing across a bump; never OTA-update deployed devices across one** (see [09 — Parameters → Firmware upgrade note](09-%E2%80%90-Parameters#firmware-upgrade-note-config-versions-0x1f--0x20)).
 
 ## Configuration Modes
 
