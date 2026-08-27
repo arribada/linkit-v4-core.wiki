@@ -103,7 +103,7 @@ The Argos mode (`ARP01`) determines how and when satellite transmissions are sch
 | ARGOS_MODE | ARP01 | 2 | Mode selector (0-5) |
 | ARGOS_TCXO_WARMUP_TIME | ARP35 | 5 | Crystal warmup before TX (seconds). Skipped on 1st TX after surfacing in SURFACING_BURST. |
 | ARGOS_TX_JITTER_EN | ARP31 | true | Random ±5 s jitter to avoid satellite collisions |
-| ARGOS_RX_EN | ARP32 | true | Kineis AOP downlink reception — **not implemented on KIM2/SMD builds** (RX service never started); no effect, **keep 0**. AOP goes in via `PASPW`. |
+| ARGOS_RX_EN | ARP32 | true | Kineis AOP downlink reception — **implemented since 2026-08**. Runs only in `PASS_PREDICTION`, never during certification, **never on low battery**. `PASPW` upload still works. |
 | ARGOS_RX_MAX_WINDOW | ARP33 | 900 | RX window duration (s) — inert, see ARP32 |
 | ARGOS_ADAPTIVE_MODULATION | ARP54 | false | Auto-select modulation per packet type (VLDA4/LDK/LDA2) |
 | ARGOS_RADIOCONF_LDK | ARP51 | (factory) | Per-modulation radio config (SMD only) |
@@ -161,6 +161,32 @@ Parameter reference: [09 — Parameters → BLIND MAC Profile](09-%E2%80%90-Para
 No Argos TX. GPS may still acquire fixes (if `GNSS_EN=1`) but nothing is transmitted via satellite.
 
 ## B.3 Mode 1 — PASS_PREDICTION
+
+
+## AOP format: Kineis allcast only (2026-08)
+
+The `PASPW` upload and the downlink decoder share one codec, and since the
+PREPASS v4.0 integration it accepts **only the Kineis allcast set**.
+
+| | Old (A-DCS, now refused) | New (Kineis) |
+|---|---|---|
+| Allcast addresses | `0x0137`, `0x0BE5`, `0x0BE7`, `0x0D45`, `0x0D47` | `0x136` UTC · `0x26C` AOP mono-satellite · `0x35A` AOP multi-satellite · `0x443` / `0x575` / `0x62F` constellation status (2 / 10 / 17 satellites) |
+| Source | CLS A-DCS allcast service | **`retrieve-kineis-aop`** (`api.groupcls.com/telemetry/api/v1`) |
+| Frame layout | — | optional 8-bit transmitting-satellite address, then the 32-bit allcast address, then 1/2/3 blocks of 99/198/297 useful bits, then a CRC-16 (`X^16+X^12+X^5+1`) |
+
+**The DTE command itself is unchanged**: `$PASPW#<len>;<binary>`. Only the
+*content* changes. An old-format file is refused with `$N;PASPW#001;5`
+(`VALUE_OUT_OF_RANGE`) and **the stored table is left untouched** — a refused
+upload never half-writes the orbital database.
+
+`ART03` (`ARGOS_AOP_DATE`) also changed meaning: it now carries the timestamp of
+the **newest bulletin in the uploaded frame**, with a real time of day, instead
+of a date at midnight. That is what makes the AOP age computable to better than
+a day.
+
+A reference capture lives in `tests/data/kineis_aop_20260827.hex` (478 bytes,
+sha256 `fcf7b67e…c332b1`): 16 packets, 25 satellites, used by the codec
+regression test.
 
 Transmit only when Argos/Kineis satellites are predicted to be overhead, using AOP (Argos Orbital Parameters) data from the PASPW allcast database.
 

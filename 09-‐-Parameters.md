@@ -29,7 +29,7 @@ legacy keys; provisioning tools should map them to the active equivalents.
 | **RSPB: `NTRY_PER_MESSAGE` (ARP19) = 0 recommended** | A finite N *below* `SHUTDOWN_NTIME_SAT` (e.g. 3 < 5) makes the depth pile go inert before the TX-count powerdown fires — the session then idles until `SHUTDOWN_TIMER`. 0 = replay until the NTIME_SAT powerdown. If a finite N is needed, keep N ≥ SHUTDOWN_NTIME_SAT. |
 | **DUTY_CYCLE mode: never `DUTY_CYCLE` (ARP18) = 0x000000** | An all-zero hour mask enables no TX hour at all — the device never transmits. |
 | **DOPPLER mode: never `SURFACING_BURST_MAX_MSG` (ARP43) = 0** | ARP43 also bounds the Doppler sequence in DOPPLER mode; 0 = unlimited → continuous Doppler TX until the battery dies. |
-| **Keep `ARGOS_RX_EN` (ARP32) = 0** | Argos downlink RX is **not implemented** on current KIM2/SMD builds (the RX service is never started). Keep configs honest; upload AOP via `PASPW` instead. |
+| **`ARGOS_RX_EN` (ARP32) now does something** | Kineis AOP downlink reception is **implemented** since the PREPASS v4.0 integration (2026-08). It only runs in `ARGOS_MODE=PASS_PREDICTION`, never during certification, and **never on low battery** — a receive window costs up to `ARGOS_RX_MAX_WINDOW` (15 min) of receiver power. Uploading AOP by `PASPW` still works and stays the fastest way to seed a tag. |
 | **BLIND on: size airtime budgets ×retx_nb** | With `ARGOS_BLIND_EN=1` every logical TX airs `ARGOS_BLIND_RETX_NB` copies, and `SHUTDOWN_NTIME_SAT` + the rolling rate limiter count **all copies**. See [BLIND MAC Profile](#blind-mac-profile-module-owned-retransmission). |
 | **`DUTY_CYCLE` mode: the factory default mask is `0x000000`** | Selecting `ARGOS_MODE=DUTY_CYCLE` (ARP01=3) without also setting ARP18 enables no hour at all, and the tag never transmits. Same for LBP05 in low-battery mode. Since 2026-08 the firmware says so explicitly in the log (`DUTY_CYCLE mask is 0x000000 — no hour is enabled`) instead of going silently dark, but it does **not** override your mask. |
 | **`RATE_LIMIT_WINDOW_S` (RLP02) above ~49.7 days** | The reschedule delay is computed in 32-bit milliseconds. Windows over 4294967 s used to wrap and turn a very long wait into a near-immediate one — the inverse of the limiter's purpose. Now clamped, but there is no sane reason to configure a window that long. |
@@ -173,7 +173,7 @@ The device can receive downlink data from Argos satellites to update orbital pre
 
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
-| ARP32 | ARGOS_RX_EN | BOOL | true | **Enable Argos downlink reception.** ⚠️ **Downlink RX is not implemented in current KIM2/SMD builds** — the Argos RX service is never started, so this parameter has no effect on the hardware. **Keep 0 in deployment configs** so they reflect reality; AOP updates are uploaded via `PASPW` (pylinkit) instead. (Historical parameter from the upstream ARTIC R2 firmware, where RX cost ~3.75 mAh per window.) |
+| ARP32 | ARGOS_RX_EN | BOOL | true | **Enable Kineis AOP downlink reception.** Implemented since 2026-08 (PREPASS v4.0 integration): the tag opens a receive window on a predicted satellite pass and decodes allcast AOP / constellation-status messages to refresh its own orbital table. Gated three ways — `ARGOS_MODE` must be `PASS_PREDICTION`, certification must be off, and **low battery disables it outright** (a window costs up to 15 min of receiver power, and the LB profile exists to do less). `PASPW` upload remains available and is still the fastest way to seed a new tag. |
 | ARP33 | ARGOS_RX_MAX_WINDOW | 1-MAX | 900 | **Maximum RX window duration (seconds).** How long the device listens for a satellite downlink after TX. 900s = 15 minutes. Longer windows increase AOP update probability but consume more power. |
 | ARP34 | ARGOS_RX_AOP_UPDATE_PERIOD | 0-MAX | 90 | **Minimum time between AOP updates (seconds).** Prevents redundant AOP processing if multiple downlinks are received in quick succession. |
 
@@ -478,7 +478,10 @@ These parameters tune the Prepass algorithm used in PASS_PREDICTION mode (ARP01=
 | PPP03 | PP_MIN_DURATION | 30s | **Minimum pass duration.** Ignore passes shorter than this. Very short passes have poor reception. |
 | PPP04 | PP_MAX_PASSES | 1000 | **Maximum passes to compute.** Limits computation time and memory. |
 | PPP05 | PP_LINEAR_MARGIN | 300s | **Linear margin (seconds).** Time buffer added before/after computed pass window to account for prediction errors. |
-| PPP06 | PP_COMP_STEP | 10s | **Computation step size.** Resolution of the pass prediction search in seconds. Smaller = more precise but slower computation. |
+| PPP06 | PP_COMP_STEP | 10s | **Computation step size.** ⚠️ **IGNORED since the PREPASS v4.0 migration** — the v4.0 engine is analytic and does not step through time. Kept so existing configurations still load. |
+| PPP10 | PP_MIN_CULMINATION | 0° | **Minimum pass culmination (TX).** The *culmination* is the highest elevation a pass reaches, at its middle — it says how **good** a pass is, where `PP_MIN_ELEVATION` (PPP01) only says **when** the satellite becomes visible. A grazing pass lasts long enough to satisfy PPP01 yet stays so low that transmitting over it mostly wastes energy. `0` disables the filter (current behaviour). Range 0–90. |
+| PPP11 | PP_RX_MIN_CULMINATION | 20° | **Minimum pass culmination (AOP downlink).** Same idea for the receive window, and stricter on purpose: a window is a fixed cost of up to `ARGOS_RX_MAX_WINDOW`, and spending it on a grazing pass buys a link that will not close. Range 0–90. |
+| PPP12 | PP_POSITION_MARGIN_KM | 0 km | **Beacon position uncertainty.** Widens the visibility circle by this radius, so passes are predicted for a tag whose position is only known approximately. Range 0–100 km. |
 
 ## AOP gating and expiry (2026-08)
 
