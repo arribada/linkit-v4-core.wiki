@@ -33,6 +33,7 @@ legacy keys; provisioning tools should map them to the active equivalents.
 | **BLIND on: size airtime budgets ×retx_nb** | With `ARGOS_BLIND_EN=1` every logical TX airs `ARGOS_BLIND_RETX_NB` copies, and `SHUTDOWN_NTIME_SAT` + the rolling rate limiter count **all copies**. See [BLIND MAC Profile](#blind-mac-profile-module-owned-retransmission). |
 | **`DUTY_CYCLE` mode: the factory default mask is `0x000000`** | Selecting `ARGOS_MODE=DUTY_CYCLE` (ARP01=3) without also setting ARP18 enables no hour at all, and the tag never transmits. Same for LBP05 in low-battery mode. Since 2026-08 the firmware says so explicitly in the log (`DUTY_CYCLE mask is 0x000000 — no hour is enabled`) instead of going silently dark, but it does **not** override your mask. |
 | **`RATE_LIMIT_WINDOW_S` (RLP02) above ~49.7 days** | The reschedule delay is computed in 32-bit milliseconds. Windows over 4294967 s used to wrap and turn a very long wait into a near-immediate one — the inverse of the limiter's purpose. Now clamped, but there is no sane reason to configure a window that long. |
+| **`ZONE_TYPE` (ZOP01) has exactly one valid value: 1 (CIRCLE)** | `decode_zone_type()` throws on anything else. The parameter table used to advertise 0 as permitted too, which offered a zone type that does not exist. |
 | **Keep `LB_THRESHOLD` (LBP02) > `LB_CRITICAL_THRESH` (LBP12)** | Both are SOC percentages accepting 0..100 *independently*, and nothing in the parameter table catches an inverted pair. The asynchronous shutdown (`BatteryMonitorEventVoltageCritical` → `BatteryCriticalState`) is **not** gated and still fires at LBP12 — what you lose is the **pre-transmission** guard in `ArgosTxService`/`LoRaTxService`, which is nested inside `if (is_lb)` and refuses to start a high-current TX on an already-critical battery. With LBP02 ≤ LBP12 that guard never runs. The firmware warns at boot and on every `PARMW` (`system.log`); it does not block the write. |
 | **MOORED on: arm the accelerometer BEFORE `MRP00`** | `AXP03` (wake threshold) defaults to **0.0**, and `AXLSensorService::sensor_init()` installs the wake-on-motion handler only when threshold *and* duration are non-zero with `AXP01=1`. Enable `MRP00` without that (or without `GNP26=1`) and the tracker has no sentinel: the only way out of the slow moored cadence is the next scheduled fix, i.e. up to `MRP05` blind — an hour or more of a boat under way going unreported. See [Configuring moored mode](#configuring-moored-mode). |
 | **MOORED on: never `MOORED_AXL_HOLDOFF_S` (MRP04) = 0 on the water** | Swell trips the accelerometer; every trip drives an exit plus an immediate GNSS acquisition via GNP26, then a re-entry. With no hold-off that loop runs continuously and cancels the entire saving. 0 is a bench-only value. |
@@ -197,6 +198,7 @@ These parameters control the u-blox M10Q GNSS module: when it runs, how it filte
 | Key | Name | Range | Default | Description |
 |-----|------|-------|---------|-------------|
 | GNP01 | GNSS_EN | BOOL | true | **Enable GNSS module.** When disabled, no GPS fixes are acquired. The device can still transmit Doppler-only packets (ARGOS_MODE=DOPPLER). |
+| GNP04 | GNSS_NTRY | 0-255 | **Acquisition attempts before backing off.** 0 = no limit. |
 | GNP05 | GNSS_ACQ_TIMEOUT | 10-600s | 120 (UW: 240) | **Warm/hot start acquisition timeout.** Maximum time the GNSS module runs when it has recent ephemeris data (warm start). If no valid fix within this time, GNSS powers off. UW model uses longer timeout (240s) because surface windows are precious. For RSPB: reduce to 90s to save battery on failed fixes. |
 | GNP09 | GNSS_COLD_ACQ_TIMEOUT | 10-600s | 530 | **Cold start acquisition timeout.** Maximum time for first fix after power-on or when no almanac/ephemeris is available. Cold starts can take 1-10 minutes depending on sky visibility. For RSPB: reduce to 180s (3 min) as a battery-saving tradeoff. |
 | GNP10 | GNSS_FIX_MODE | 2D=1, 3D=2, AUTO=3 | AUTO | **Fix mode.** AUTO lets the receiver choose 2D or 3D based on satellite geometry. 3D requires 4+ satellites but provides altitude. 2D works with 3 satellites but assumes fixed altitude. |
@@ -340,6 +342,8 @@ These parameters control how the device detects whether the animal is submerged.
 |-----|------|---------|-------------|
 | UNP03 | SAMPLING_UNDER_FREQ | 1s | **Sampling interval underwater (seconds, FLOAT).** How often the SWS electrode is read while submerged. Lower = faster surface detection but more power. Sub-second values supported (e.g. `0.1` = 100 ms). Range: 0.1–86400 s. |
 | UNP04 | SAMPLING_SURF_FREQ | 10s | **Sampling interval at surface (seconds, FLOAT).** How often the SWS electrode is read while at the surface. Sub-second values supported (e.g. `0.5` = 500 ms). Range: 0.1–86400 s. |
+| UNP09 | SWS_DELAY_MIN_US | 50-15000 | **Minimum settle delay before an SWS sample (µs).** |
+| UNP10 | SWS_DELAY_MAX_US | 100-30000 | **Maximum settle delay before an SWS sample (µs).** |
 | UNP08 | UW_PIN_SAMPLE_DELAY_US | 1000µs | **Initial RC charge time before ADC read, in microseconds.** Seed value for the adaptive sample delay, clamped by UNP09/UNP10 (range 50–30000µs). Auto-adjusts based on electrode contrast. *Renamed from `UW_PIN_SAMPLE_DELAY` (was in ms) for unit consistency with UNP09/UNP10. Config version 0x1D→0x1E — old configs reset to default on first boot.* |
 | UNP05 | UW_MAX_SAMPLES | 1 | **Max readings per detection cycle (multi-sample debounce).** The UWDetector takes up to this many samples per cycle, spaced by `UW_SAMPLE_GAP`, before deciding wet/dry. `1` = single-shot (the analog SWS path forces 1). Range 1+. |
 | UNP06 | UW_MIN_DRY_SAMPLES | 1 | **Dry readings needed to confirm surface.** Within a cycle's batch, this many consecutive "dry" samples declares surface and ends the batch early. Higher = more debounce against splashes/spray. Range 1+. |
@@ -372,6 +376,22 @@ These parameters control how the device detects whether the animal is submerged.
 ---
 
 # Low Battery Mode
+
+> **They now take effect immediately (fixed 2026-08-27).** Both thresholds used
+> to reach `BatteryMonitor` through its constructor only, from `init_battery()`
+> at boot, and nothing ever wrote them again — so changing either over DTE did
+> nothing until the next reboot, and a sealed tag cannot be rebooted on demand.
+> `update_battery_level()` now pushes the configured pair before every sample.
+> Measured on hardware: with a battery at ~66 %, raising LBP02 to 99 engages the
+> low-battery profile immediately (tr_nom 60 → 900, depth 4 → 2, ntry 0 → 5) and
+> lowering it back to 10 restores the nominal profile, with no reboot either way.
+>
+> **You cannot be locked out by this.** The battery monitor is subscribed in
+> `OperationalState::entry()` and *unsubscribed* in its `exit()`, so a battery
+> reading can never eject you from configuration mode; and the reed gesture is
+> handled by `GenTracker::react(ReedSwitchEvent)` on the FSM base class, so it
+> still works from `BatteryCriticalState` — on LinkIt that state gives ~2 min of
+> LED before `OffState`, which is time enough to walk back in with a magnet.
 
 > **Why both thresholds are percentages, not volts.** The voltage→SOC conversion
 > happens once, in the battery monitor, from a discharge curve selected at build
@@ -492,6 +512,24 @@ applies when the current time sits outside every computed window.
 > the host GUI. Satellite-downlinked AOP (allcast) is handled on a separate
 > branch and is not merged yet — see
 > [Satellite Communication](11-%E2%80%90-Satellite-Communication).
+
+---
+
+# Camera (RunCam)
+
+Compiled in on the LinkIt V4 KIM build (`ENABLE_CAM_SENSOR=1`), disabled by
+default. ⚠️ `RunCam::power_on()` / `power_off()` busy-wait 2.1 s on
+`PMU::delay_ms` with no scheduler yield, so every toggle freezes the cooperative
+scheduler for that long — keep the periods generous.
+
+| Key | Name | Type | Range | Description |
+|-----|------|------|-------|-------------|
+| CAP01 | CAM_ENABLE | BOOL | 0/1 | Enable the camera service. |
+| CAP02 | CAM_TRIGGER_ON_SURFACED | BOOL | 0/1 | Trigger a capture on surfacing. |
+| CAP03 | CAM_TRIGGER_ON_AXL_WAKEUP | BOOL | 0/1 | Trigger a capture on an accelerometer motion wake-up. |
+| CAP04 | CAM_PERIOD_ON | UINT | 0..2³²-1 | Time the camera stays powered (s). |
+| CAP05 | CAM_PERIOD_OFF | UINT | 0..2³²-1 | Time between captures (s). |
+| LBP13 | LB_CAM_EN | BOOL | 0/1 | Camera enable in low-battery mode. |
 
 ---
 
