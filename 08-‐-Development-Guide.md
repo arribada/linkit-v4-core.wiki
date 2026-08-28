@@ -3,7 +3,23 @@ This guide covers common development tasks for extending the LinKit v4 firmware.
 # Code Conventions
 
 - C++20 standard
-- Tabs for indentation
+- Tabs for indentation, spaces for continuation alignment, 120-column limit —
+  all enforced by `.clang-format` at the repo root, which was derived from the
+  existing code rather than chosen. `.editorconfig` sets the same values for
+  your editor while you type (VSCode needs the *EditorConfig for VS Code*
+  extension).
+- **Pin your clang-format version**: two majors do not agree, and CI uses the
+  one named in `.github/workflows/tests.yml`:
+  `pip3 install --user clang-format==23.1.0`. CI checks only the files a pull
+  request touches, so a file nobody edits never turns the build red.
+- Data tables — `param_map[]`, `default_params`, the `ParamID` and
+  `OTAFileIdentifier` enums, the packed structs in `messages.hpp` — are wrapped
+  in `// clang-format off` / `// clang-format on`, because in them the hand
+  alignment *is* the documentation. The marker must be exactly
+  `// clang-format off`, alone on its line; trailing text silently disables it.
+- Vendor code is never formatted: see `.gitattributes` for where the boundary
+  sits. `.ignore` keeps the same vendor out of `rg` / `fd` / the VSCode search
+  box (`rg --files` returns ~440 files instead of ~12 700).
 - `#pragma once` for header guards
 - Enum classes for type safety
 - `DEBUG_TRACE()`, `DEBUG_INFO()`, `DEBUG_WARN()`, `DEBUG_ERROR()` for debug output
@@ -33,13 +49,24 @@ This guide covers common development tasks for extending the LinKit v4 firmware.
 Adding a parameter touches 5-6 files in a specific order:
 
 ```
-1. base_types.hpp     → ParamID enum + optional new enum type
+1. base_types.hpp     → ParamID enum (explicit index) + bump __PARAM_SIZE
 2. dte_params.cpp     → Parameter map entry
 3. dte_protocol.hpp   → Encode/decode (only if new enum type)
-4. config_store.hpp   → Default value + version bump
+4. config_store.hpp   → Default value           (NO version bump for an append)
 5. config_store_fs.hpp → Serializer/deserializer (only if new variant type)
 6. tests              → Update PARML/PARMR test strings
 ```
+
+Steps 1, 2 and 4 are three parallel tables **aligned by index**. Two guards
+enforce that, and both must stay green:
+
+- a `static_assert` in `config_store.hpp` — the compiler counts the entries of
+  `default_params` and fails the build if one is missing. Before it existed, a
+  forgotten default compiled without a word, became `std::string("")`, and got
+  factory-reset on every boot of a sealed beacon.
+- `scripts/check_param_tables.py`, run by the `consistency` CI job — it compares
+  the three lengths and, between `ParamID` and `default_params`, the names, which
+  catches an entry inserted at the *wrong* index.
 
 ## Step 1: Add ParamID (`core/protocol/base_types.hpp`)
 
@@ -77,14 +104,26 @@ Only needed for new enum types. Standard types (UINT, FLOAT, BOOLEAN, TEXT) are 
 
 ## Step 4: Add Default Value (`core/configuration/config_store.hpp`)
 
-Add the default to `default_params[]` at the correct position. **Bump the config version** to force factory reset on existing devices:
+Add the default to `default_params[]` at the position matching its `ParamID`.
+The compiler now counts the entries, so a missing one fails the build.
 
-```cpp
-static inline const unsigned int m_config_version_code = 0x1c07e800 | 0x20;
-//                                                   was 0x1F ────────────^
-```
+### Do NOT bump the config version for an append
 
-The forced reset keeps **only** `ARGOS_DECID`/`ARGOS_HEXID`; every other parameter returns to factory defaults, so devices must be **re-provisioned (BLE) after flashing** across the bump — never OTA deployed devices across one. Skipping the bump when the serialized set changes is worse: sequential deserialization silently misaligns every following slot (this happened with ARP36/37 in 2026-06).
+`m_config_version_code` is not a changelog counter. The rule:
+
+| Change | Bump? |
+|---|---|
+| **Appending** at the end of the table | **No.** No existing slot moves. Reading an old `config.dat` simply runs out of entries; the loop applies the default and continues. |
+| **Removing or moving** a slot | **Yes, always.** Otherwise sequential deserialization misaligns every following slot and silently factory-resets it (this is what ARP36/ARP37 caused in 2026-06). |
+
+A bump keeps **only** `ARGOS_DECID` / `ARGOS_HEXID` and factory-resets everything
+else. On LoRa builds that destroys `LORA_DEVEUI` / `APPKEY` / `DEVADDR` /
+`APPSKEY` / `NWKSKEY` on every provisioned unit, which then cannot rejoin its
+network, with nothing in the logs to say why. Devices must be **re-provisioned
+over BLE after flashing** across a bump — never OTA a deployed fleet across one.
+
+The full policy and the version history live in the comment above the constant in
+`config_store.hpp`, and in `core/configuration/README.md`.
 
 ## Step 5: Add Serializer/Deserializer (`core/configuration/config_store_fs.hpp`)
 
@@ -110,7 +149,10 @@ void sensor_init() override {
 - [ ] New enum type added to BaseEncoding + BaseType variant (if needed)
 - [ ] `param_map[]` entry added at correct position
 - [ ] Encode/decode added (if new enum type)
-- [ ] Default value in `default_params[]`, config version bumped
+- [ ] Default value in `default_params[]` at the matching index
+- [ ] Config version bumped **only** if a slot was removed or moved, never for an append
+- [ ] `python3 scripts/check_param_tables.py` passes
+- [ ] Host tool (PyLinkit `dte_params.py`) mirrors the new entry
 - [ ] Serializer/deserializer updated (if new variant type)
 - [ ] PARML and PARMR test strings updated, all tests pass
 

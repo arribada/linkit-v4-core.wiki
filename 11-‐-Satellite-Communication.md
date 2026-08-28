@@ -77,6 +77,29 @@ All variants honor the same DTE parameter set in the `ARP*` (Argos), `IDP*` / `I
 
 `SATVF` DTE command verifies that the credentials programmed in the module match the config store values (see [06 — DTE commands](06-‐-DTE-commands.md)).
 
+## A.5 Certification mode (`CTP*`)
+
+Certification is a bench mode, not a deployment mode: the operator sets a fixed
+payload (`CTP02`), a modulation (`CTP03`) and a period (`CTP04`), and the beacon
+repeats that frame so a test house can measure power and frequency.
+
+It is deliberately **outside** the `ARP01` dispatch of Part B. Setting `CTP01=1`
+is what makes the Argos TX service run even with `ARGOS_MODE=OFF`; while it is
+set, `get_gnss_configuration()` forces GNSS off and `ArgosRxService` refuses to
+open a receive window. The first burst fires immediately, then one every `CTP04`
+seconds. The critical-battery and rate-limit gates still apply — a certification
+run must not be the thing that flattens a cell.
+
+The module is programmed with `CTP03` before each frame, like every other burst,
+so a certification frame cannot go out under the RCONF a previous ordinary TX
+left loaded.
+
+> ⚠️ **Broken from 2025-07 to 2026-08.** The scheduling branch had been commented
+> out, so `CTP01=1` produced a beacon that was awake (service enabled), deaf
+> (RX suppressed) and mute (nothing ever scheduled a burst). If you tested
+> certification on a build from that window and saw nothing, that is why. Fixed
+> and covered by five tests in `tests/src/argos_tx_test.cpp`.
+
 ---
 
 # Part B — TX modes (ARP01)

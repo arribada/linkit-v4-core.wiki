@@ -42,6 +42,29 @@ legacy keys; provisioning tools should map them to the active equivalents.
 
 ---
 
+## Pushing a configuration in several batches
+
+You do not have to send a whole configuration in one `PARMW`. A large set can be
+split across several commands, and the device may be reset between them — this is
+what `pylinkit_cli config push` does on a big file.
+
+It is safe by design, and pinned by a regression test
+(`PARMW_BatchedWritesDoNotClobberEachOther` in `tests/src/dte_handler_test.cpp`):
+
+- `PARMW` writes **only** the keys it was handed into the in-RAM table. It never
+  clears anything else.
+- `serialize_config()` always writes the **complete** table to `config.dat`, so
+  a save after batch 3 still carries what batches 1 and 2 set.
+- A key the firmware does not know is skipped, logged, and returned in the `$N;`
+  response — it does not abort the rest of the batch, and it does not reset
+  anything.
+
+The only thing that loses a value is a **config version bump**, which is a
+different mechanism entirely — see
+[Firmware upgrade note](#firmware-upgrade-note-config-versions-0x1f--0x20).
+
+---
+
 # Identity & Device Info
 
 These parameters identify the device and its Argos credentials.
@@ -686,10 +709,10 @@ These parameters are used for Argos TX certification and testing. Not used in no
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
-| CTP01 | CERT_TX_ENABLE | false | **Enable certification TX mode.** When enabled, the device continuously transmits a fixed payload for TX power and frequency certification. Overrides normal Argos behavior. |
+| CTP01 | CERT_TX_ENABLE | false | **Enable certification TX mode.** The device repeats a fixed payload for TX power and frequency certification. It bypasses the `ARGOS_MODE` dispatch entirely — certification runs with `ARGOS_MODE=OFF` — and while it is set, GNSS is forced off and Argos RX is suppressed. It still respects the critical-battery and rate-limit gates. ⚠️ **Broken between 2025-07 and 2026-08**: the flag switched the service on and silenced GNSS, but nothing scheduled a burst, so the device sat awake, deaf and mute. Fixed, with tests. |
 | CTP02 | CERT_TX_PAYLOAD | 27 bytes 0xFF | **Certification TX payload.** Fixed hex-encoded data transmitted in certification mode. |
 | CTP03 | CERT_TX_MODULATION | LDA2 (1) | **Certification modulation.** 0 = LDK, 1 = LDA2, 2 = VLDA4. |
-| CTP04 | CERT_TX_REPETITION | 60s | **Certification TX interval.** Time between certification transmissions. |
+| CTP04 | CERT_TX_REPETITION | 60s | **Certification TX interval.** Seconds between certification bursts; the first one fires immediately. Values above ~49.7 days are clamped (the delay is computed in 32-bit milliseconds and used to wrap into a near-immediate retransmit — same class of bug as RLP02 above). |
 
 ---
 
