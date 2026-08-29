@@ -2,6 +2,23 @@ This page describes every configurable parameter in detail: what it controls, ho
 
 Parameters are read/written via the DTE protocol using 5-character keys (see [DTE Commands](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands)). Default values can be overridden at deployment time using DTE configuration templates.
 
+## Ready-made templates
+
+Six commented profiles live in `template_conf/` in the repository, one per
+deployment we run: turtle in Doppler / GNSS / CloudLocate, drifting buoy,
+fixed station, and the RSPB Cyprus boat. Each documents *what would silence
+the beacon* rather than only what the settings do. Validate any edit with:
+
+```bash
+python3 tools/check_template_conf.py template_conf/your_file.cfg
+```
+
+The checker reads the firmware parameter table directly, so it also catches
+the two mistakes this page cannot prevent by being read: a **coded** parameter
+given its value instead of its code (`ARP16=16` is refused; the code for a
+16-deep pile is `10`), and a permitted set narrower than the decoder
+(`HAULED_ARGOS_MODE` accepts 0-4, not 5).
+
 ---
 
 ## ⚠️ Legacy / Renamed parameters
@@ -112,7 +129,7 @@ These parameters control how and when the device transmits to Argos satellites.
 
 | Key | Name | Values | Default | Description |
 |-----|------|--------|---------|-------------|
-| ARP16 | ARGOS_DEPTH_PILE | 1,2,3,4,8,12,16,20,24 | 16 (UW: 1) | **Depth pile — number of GPS fixes per message AND in-RAM cap.** Controls how many GPS positions are packed into a single Argos/LoRa packet. **Since v4.x it also bounds the effective in-RAM capacity of the pile** (previously hardcoded to 24): when the pile is full and a new fix arrives, the oldest entry is evicted via FIFO `pop_front()` *even if its retry burst is not finished*. This favors fresh data over stale retries — a deliberate trade-off for short turtle surfacings. **1**: Send only the latest fix (used with frequent TX). **16-24**: Accumulate many fixes before sending (pass-prediction history). UW model defaults to 1 because surface time is limited. |
+| ARP16 | ARGOS_DEPTH_PILE | codes 1,2,3,4,8,9,10,11,12 -> depths 1,2,3,4,8,12,16,20,24 | 16 (code 10; UW: 1) | **The DTE value is a CODE, not the depth.** Codes 1-4 and 8 equal their depth, but 9=12, 10=16, 11=20, 12=24. Writing `ARP16=16` is refused (16 is not a code); a 16-deep pile is `ARP16=10`. **Depth pile — number of GPS fixes per message AND in-RAM cap.** Controls how many GPS positions are packed into a single Argos/LoRa packet. **Since v4.x it also bounds the effective in-RAM capacity of the pile** (previously hardcoded to 24): when the pile is full and a new fix arrives, the oldest entry is evicted via FIFO `pop_front()` *even if its retry burst is not finished*. This favors fresh data over stale retries — a deliberate trade-off for short turtle surfacings. **1**: Send only the latest fix (used with frequent TX). **16-24**: Accumulate many fixes before sending (pass-prediction history). UW model defaults to 1 because surface time is limited. |
 | ARP11 | DLOC_ARG_NOM | AQPERIOD | 600 (SB: 3600) | **GNSS acquisition period.** GUI sends the **index** (0-15), firmware stores seconds. See BaseDeltaTimeLoc table below. |
 
 ### BaseDeltaTimeLoc — AQPERIOD index ↔ seconds (ARP11, ARP12, ZOP14)
@@ -234,7 +251,7 @@ These parameters control the u-blox M10Q GNSS module: when it runs, how it filte
 | GNP02 | GNSS_HDOPFILT_EN | BOOL | true | **Enable HDOP filter.** Reject fixes with poor geometric dilution of precision. |
 | GNP03 | GNSS_HDOPFILT_THR | 2-15 | 2 | **HDOP filter threshold.** Fixes with HDOP > this value are rejected. Lower = stricter. 2 is very strict (requires good satellite geometry). |
 | GNP20 | GNSS_HACCFILT_EN | BOOL | true | **Enable horizontal accuracy filter.** Reject fixes with estimated accuracy worse than threshold. |
-| GNP21 | GNSS_HACCFILT_THR | 0-MAX | 5m | **Horizontal accuracy threshold (meters).** Fixes with hAcc > this are rejected. 5m is strict. For RSPB: relax to 10m to get faster fixes (shorter TTFF = less battery). |
+| GNP21 | GNSS_HACCFILT_THR | 0-100000 | 5m | **Horizontal accuracy threshold (metres).** Fixes with hAcc above this are rejected. 5 m is strict; for RSPB relax to 10 m for faster fixes (shorter TTFF = less battery). The 100000 m ceiling is not cosmetic: the receiver compares in millimetres, and before 2026-08 the parameter was unbounded, so 4294968 wrapped to 704 mm effective and every real fix was silently discarded. |
 | GNP22 | GNSS_MIN_NUM_FIXES | 1-MAX | 1 | **Consecutive valid fixes required.** Number of successive fixes passing all filters before accepting. Higher = more reliable but longer acquisition. 1 is sufficient for most deployments. |
 
 ## Triggers & Scheduling
@@ -468,7 +485,7 @@ When the battery drops below a threshold, the device switches to a reduced-power
 | LBP06 | LB_GNSS_EN | true | **GNSS in LB mode.** Set to 0 for Doppler-only operation (no GPS). Saves significant power. Argos satellites estimate position from Doppler shift (~5-10km accuracy). |
 | LBP09 | LB_GNSS_ACQ_TIMEOUT | 120s | **GNSS timeout in LB mode.** Shorter timeout to fail faster and save battery. |
 | LBP07 | LB_GNSS_HDOPFILT_THR | 2 | **HDOP filter in LB mode.** Can be relaxed to accept lower-quality fixes. |
-| LBP10 | LB_GNSS_HACCFILT_THR | 5m | **Accuracy filter in LB mode.** |
+| LBP10 | LB_GNSS_HACCFILT_THR | 5m | **Accuracy filter in LB mode.** Same 0-100000 m range and same overflow history as GNP21. |
 
 ## LB Argos Settings
 
@@ -509,7 +526,7 @@ Define a circular zone around a reference point. When the device detects it is o
 | ZOP13 | ZONE_ARGOS_NTRY_PER_MESSAGE | 0 | TX repetitions when out of zone |
 | ZOP14 | ZONE_GNSS_DELTA_ARG_LOC_ARGOS_SECONDS | 3600s | GNSS period when out of zone |
 | ZOP15 | ZONE_GNSS_HDOPFILT_THR | 2 | HDOP filter when out of zone |
-| ZOP16 | ZONE_GNSS_HACCFILT_THR | 5m | Accuracy filter when out of zone |
+| ZOP16 | ZONE_GNSS_HACCFILT_THR | 5m | Accuracy filter when out of zone. Same 0-100000 m range and same overflow history as GNP21. |
 | ZOP17 | ZONE_GNSS_ACQ_TIMEOUT | 240s | GNSS timeout when out of zone |
 
 ---
