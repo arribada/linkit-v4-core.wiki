@@ -41,7 +41,7 @@ legacy keys; provisioning tools should map them to the active equivalents.
 
 | Rule | Why |
 |------|-----|
-| **LinkIt V4: keep `SHUTDOWN_NTIME_SAT` (PWP05) = 0** | On LinkIt, powerdown is a *pseudo power-off*: the device soft-resets and waits for a **reed-switch swipe** before starting another session. A sealed animal at sea never gets one — the tracker stays dormant until physically recovered. Only RSPB (TPL5111 timer re-wakes it) should use PWP05 > 0. |
+| **`SHUTDOWN_NTIME_SAT` (PWP05) is RSPB-only, and now enforced** | Since 2026-08 PWP05 and LBP14 are declared `HAS_BOARD_RSPB`: off RSPB they are **absent from PARMR** and **refused by PARMW** (`$N;PARMW#005;PWP05`). "Session" means one duty cycle only where the TPL5111 cuts power at its end and the counter restarts at the next boot. On a permanently powered board `m_session_tx_count` resets only in `service_init`, so the parameter could only act as a **lifetime** cap — at TR_NOM=60 s a budget of 100 kills the beacon 100 minutes in. |
 | **RSPB: set `SHUTDOWN_TIMER` (PWP01) > 0** (recommended 600) | The TPL5111 only *wakes* the board; power stays on until the firmware pulses `MCU_DONE`. A stuck session (GPS stall, wedged bus) with PWP01=0 never powers down → battery death. |
 | **RSPB: `NTRY_PER_MESSAGE` (ARP19) = 0 recommended** | A finite N *below* `SHUTDOWN_NTIME_SAT` (e.g. 3 < 5) makes the depth pile go inert before the TX-count powerdown fires — the session then idles until `SHUTDOWN_TIMER`. 0 = replay until the NTIME_SAT powerdown. If a finite N is needed, keep N ≥ SHUTDOWN_NTIME_SAT. |
 | **DUTY_CYCLE mode: never `DUTY_CYCLE` (ARP18) = 0x000000** | An all-zero hour mask enables no TX hour at all — the device never transmits. |
@@ -153,15 +153,48 @@ These parameters control how and when the device transmits to Argos satellites.
 |-----|------|-------|---------|-------------|
 | ARP18 | DUTY_CYCLE | 0-16777215 | 0 | **24-bit duty cycle mask** (one bit per hour, bit 0 = midnight UTC). Only used when ARGOS_MODE=DUTY_CYCLE. Each set bit enables TX during that hour. Example: `0x0F0F0F` = TX during hours 0-3, 8-11, 16-19. ⚠️ **Never deploy DUTY_CYCLE mode with an all-zero mask** — no hour enabled = the device never transmits. |
 
+### BLIND vs the self-paced modes
+
+Two Argos modes pace their own repetitions on the nRF, so handing the module a
+second burst has to be reasoned about rather than allowed by default.
+
+**`SURFACING_BURST` — BLIND is refused, always.** The mode runs a progressive
+Doppler cascade *and* a GNSS phase, both nRF-paced. A module-owned burst on top
+puts every message on air twice: double the satellite budget, and a beacon
+talking over itself. There is no configuration that makes this work; the pairing
+is rejected outright.
+
+**`DOPPLER` — BLIND is the operator's choice, under one condition.** The module
+cannot repeat faster than **60 s**. The Doppler sequence spaces its messages by
+`SURFACING_BURST_INIT_S` and grows by `SURFACING_BURST_STEP_S` until it settles
+at `SURFACING_BURST_MAX_S`. So:
+
+| `SURFACING_BURST_MAX_S` | Result |
+|---|---|
+| **< 60 s** | BLIND **refused**. The module would still be repeating the previous message when the nRF schedules the next. |
+| **≥ 60 s** | BLIND **active**, and its period is set to `SURFACING_BURST_MAX_S` — **not** `ARGOS_BLIND_RETX_PERIOD_S` (ARP46). Aligning the two is what makes them coherent. |
+
+Set `ARGOS_BLIND_EN = 1` with a tighter sequence and you get BASIC MAC, not an
+error at push time. The device says which of the three happened, once, at
+service start:
+
+```
+ArgosTxService: BLIND requested but REFUSED in SURFACING_BURST — ...
+ArgosTxService: BLIND requested but REFUSED in DOPPLER — the sequence settles at
+                SURFACING_BURST_MAX_S=30 s, below the 60 s the module needs ...
+ArgosTxService: BLIND active — retx_nb=4 period=90 s (aligned on
+                SURFACING_BURST_MAX_S, not ARGOS_BLIND_RETX_PERIOD_S)
+```
+
 ## BLIND MAC Profile (module-owned retransmission)
 
 Kineis KMAC **BLIND** profile (2026-07, config version 0x20): the satellite module itself retransmits each message `ARGOS_BLIND_RETX_NB` times, `ARGOS_BLIND_RETX_PERIOD_S` seconds apart, and reports a single `+TX` at the end of the whole burst. The nRF keeps pacing the *sequences* (`NTRY_PER_MESSAGE` = number of blind sequences per entry, `TR_NOM` = interval between sequences); the module owns the *copies within a burst*. Supported on KIM2 (`AT+KMAC=2`) and SMD (KMAC profile 2, UART and SPI transports); if the module firmware rejects the BLIND profile, the driver logs a warning and falls back to BASIC (single TX per command).
 
 | Key | Name | Type | Range | Default | Description |
 |-----|------|------|-------|---------|-------------|
-| ARP44 | ARGOS_BLIND_EN | BOOL | 0/1 | false | **Enable the BLIND MAC profile.** false = BASIC (nRF-paced single TX — pre-2026-07 behavior, unchanged). Global: applies to NORMAL/LB/Zone/HAULED regimes alike. **Force-disabled when the effective mode is SURFACING_BURST or DOPPLER** (those run their own nRF-paced burst; a module-owned retx would double-transmit). |
+| ARP44 | ARGOS_BLIND_EN | BOOL | 0/1 | false | **Enable the BLIND MAC profile.** false = BASIC (nRF-paced single TX). Global: applies to NORMAL/LB/Zone/HAULED alike. **Refused in SURFACING_BURST** — never available there. **Allowed in DOPPLER only if `SURFACING_BURST_MAX_S` ≥ 60 s**, and the module's period is then taken from the sequence, not from ARP46. See [BLIND vs the self-paced modes](#blind-vs-the-self-paced-modes). |
 | ARP45 | ARGOS_BLIND_RETX_NB | UINT | 1-127 | 4 | **Module retransmissions per blind burst.** Clamped to 1..127 in the drivers (int8 on the module side). |
-| ARP46 | ARGOS_BLIND_RETX_PERIOD_S | UINT | 60-65535 | 60 | **Seconds between the module's retransmissions** within a burst (module minimum 60 s). Distinct from TR_NOM, which spaces the blind *sequences*. |
+| ARP46 | ARGOS_BLIND_RETX_PERIOD_S | UINT | 60-65535 | 60 | **Seconds between the module's retransmissions** within a burst (module minimum 60 s). Distinct from TR_NOM, which spaces the blind *sequences*. **Ignored in DOPPLER**, where the period is aligned on `SURFACING_BURST_MAX_S` instead — see below. |
 
 **Airtime accounting.** Every completed blind burst counts as `ARGOS_BLIND_RETX_NB` transmissions against `SHUTDOWN_NTIME_SAT` (PWP05) and the [rolling TX rate limiter](#rolling-tx-rate-limiter-plan-1-step-2) — those budgets bound *actual airtime*, not logical TX commands. Example: PWP05=12 with ARP45=4 powers down after **3** blind bursts. Size the budgets ×retx_nb.
 
