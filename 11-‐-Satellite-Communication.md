@@ -119,6 +119,40 @@ The Argos mode (`ARP01`) determines how and when satellite transmissions are sch
 └──────────┴──────────┴──────────┴──────────┴──────────┴────────────────┘
 ```
 
+### How a mode is chosen, and what runs before it
+
+Every scheduling decision goes through `ArgosTxService::service_next_schedule_in_ms()`.
+The gates below run **first, in this order, for every mode** — a mode is only
+reached once none of them has taken the decision away.
+
+```mermaid
+flowchart TD
+  S["service_next_schedule_in_ms()"] --> G1{"Surface-cycle cooldown active?<br/>UNP20 · needs UNDERWATER_EN=1"}
+  G1 -- yes --> D1["No schedule until the cooldown ends"]
+  G1 -- no --> G2{"Rate limit reached?<br/>RATE_LIMIT_EN"}
+  G2 -- yes --> R1["Deferred by the limiter"]
+  G2 -- no --> G3{"Battery critical?<br/>LB_CRITICAL_THRESH"}
+  G3 -- yes --> D2["Save params, power down"]
+  G3 -- no --> G4{"Certification enabled?<br/>CTP01"}
+  G4 -- yes --> C["Certification burst<br/>CTP02 payload · CTP03 modulation"]
+  G4 -- no --> G5{"Prepass gating?<br/>ARP55 SAT_PREPASS_EN"}
+  G5 -- yes --> P["Earliest-TX floor set<br/>to the next satellite window"]
+  G5 -- no --> M
+  P --> M{"ARGOS_MODE — ARP01"}
+  M -- "0 OFF" --> O["No transmission"]
+  M -- "1 PASS_PREDICTION" --> PP["schedule_prepass()"]
+  M -- "4 DOPPLER" --> DP["schedule_doppler()"]
+  M -- "5 SURFACING_BURST" --> SB["schedule_surfacing_burst()"]
+  M -- "2 LEGACY / 3 DUTY_CYCLE" --> GN{"GNSS_EN — GNP01"}
+  GN -- "0" --> WO["schedule_without_gnss()<br/>Doppler payload"]
+  GN -- "1" --> WG["schedule_with_gnss()<br/>GNSS payload from the depth pile"]
+```
+
+> ⚠️ **The prepass floor is only read by the periodic and prepass schedulers.**
+> `DOPPLER` and the `SURFACING_BURST` burst pings compute their own delay and
+> bypass it, so `SAT_PREPASS_EN=1` has no effect there even though the log
+> announces an alignment. It works as documented in `LEGACY` and `DUTY_CYCLE`.
+
 ## B.1 Common parameters (all modes)
 
 | Parameter | DTE Key | Default | Description |
@@ -132,6 +166,53 @@ The Argos mode (`ARP01`) determines how and when satellite transmissions are sch
 | ARGOS_RADIOCONF_LDK | ARP51 | (factory) | Per-modulation radio config (SMD only) |
 | ARGOS_RADIOCONF_LDA2 | ARP52 | (factory) | Per-modulation radio config (SMD only) |
 | ARGOS_RADIOCONF_VLDA4 | ARP53 | (factory) | Per-modulation radio config (SMD only) |
+
+### Device-error backoff and suspension (all modes)
+
+A transmission the module refuses raises `KineisEventDeviceError`. Only an error
+from a transmission **of ours** is counted — the module broadcasts to every
+subscriber, so a failed reception used to be charged to the transmitter.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant TX as ArgosTxService
+  participant MOD as Argos module
+  participant GPS as GPSService
+  TX->>MOD: send()
+  MOD-->>TX: DeviceError
+  TX->>TX: service_cancel() — was a TX of ours in flight?
+  Note over TX: no → not counted, no backoff
+  TX->>TX: strike 1/3 → hold 60 s
+  TX->>MOD: send()
+  MOD-->>TX: DeviceError
+  TX->>TX: strike 2/3 → hold 120 s
+  TX->>MOD: send()
+  MOD-->>TX: DeviceError
+  TX->>TX: strike 3/3 → suspend
+  Note over TX: probe deadline armed<br/>ARGOS_TX_ERROR_SUSPEND_S (3600 s)<br/>safety timeout cancelled, service reschedules ON the deadline
+  alt A valid GPS fix arrives
+    GPS-->>TX: SERVICE_LOG_UPDATED (valid)
+    TX->>TX: strikes cleared, floor dropped, rescheduled at once
+  else A surfacing event arrives
+    TX->>TX: strikes cleared, rescheduled by the base class
+  else The deadline expires
+    TX->>TX: strike count steps back to 2 — exactly ONE probe TX
+    TX->>MOD: send()
+  end
+```
+
+| Behaviour | Value | Where it is set |
+|---|---|---|
+| Strikes before suspension | 3 | `DEVICE_ERROR_MAX_CONSECUTIVE` (compile-time) |
+| Backoff ladder | 60 s, 120 s (capped 600 s) | `DEVICE_ERROR_BACKOFF_BASE_MS` / `_MAX_MS` |
+| Suspension before one probe | 3600 s | `ARGOS_TX_ERROR_SUSPEND_S` (CMake; `0` = backoff only) |
+
+A **NO_FIX** GNSS session does **not** clear the strikes — only a valid fix does.
+Otherwise a tag under poor sky would keep powering a wedged radio for as long as
+the sky stayed bad. In `SURFACING_BURST` the hold also spaces the burst pings;
+in `DOPPLER` it does not (that mode has no early exit to lift it), but the
+suspension still applies there.
 
 ### Underwater interaction (all modes)
 
@@ -185,6 +266,30 @@ No Argos TX. GPS may still acquire fixes (if `GNSS_EN=1`) but nothing is transmi
 
 ## B.3 Mode 1 — PASS_PREDICTION
 
+### Scheduling flow
+
+```mermaid
+sequenceDiagram
+	autonumber
+	participant Sched as Scheduler
+	participant Time as RTC
+	participant AOP as AOP Data
+	participant TX as Transmit
+	
+	Sched->>AOP: Check AOP<br/>(PASPW)
+	alt AOP missing or expired
+		AOP-->>Sched: Stale/absent
+		Sched->>Sched: Fall back to<br/>periodic mode
+		Sched->>TX: TX at TR_NOM<br/>(ARP05)
+	else AOP valid
+		AOP-->>Sched: Usable
+		Sched->>Time: Search 24 h window<br/>for satellite pass
+		Time-->>Sched: Next pass epoch
+		Sched->>Sched: Apply jitter<br/>Ensure min TR_NOM<br/>spacing
+		Sched->>TX: TX during window<br/>(PP_MIN_ELEVATION/MAX)
+	end
+	Note over Sched: On next cycle or GPS update:<br/>re-evaluate AOP
+```
 
 ## AOP format: Kineis allcast only (2026-08)
 
@@ -244,11 +349,21 @@ Transmit only when Argos/Kineis satellites are predicted to be overhead, using A
 
 The simplest active mode. Transmit at a fixed periodic interval.
 
-```
-  ──── TR_NOM ────>──── TR_NOM ────>──── TR_NOM ────>
-  │                │                │                │
-  TX#1             TX#2             TX#3             TX#4
-  (GNSS packet)    (GNSS packet)    (GNSS packet)    ...
+### Scheduling flow
+
+```mermaid
+sequenceDiagram
+	autonumber
+	participant Service as ArgosTxService
+	participant Sched as Scheduler
+	participant TX as Transmit
+	
+	Service->>Sched: schedule_legacy()
+	Sched->>Sched: Advance by<br/>TR_NOM (ARP05)
+	Sched->>Sched: Add jitter<br/>(ARGOS_TX_JITTER_EN)
+	Sched-->>Service: Next TX time
+	Service->>TX: TX with GNSS/Doppler
+	Note over Service: Repeat at<br/>nominal interval
 ```
 
 ### Parameters
@@ -299,6 +414,28 @@ Hour:   0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19 20 21 22 23
 | Night only (0-7 UTC) | `FF0000` | 8 hours per day |
 | 3 windows | `0F0F0F` | Hours 4-7, 12-15, 20-23 |
 
+### Scheduling decision
+
+```mermaid
+flowchart TD
+  A["schedule_duty_cycle()"] --> Z{"Mask = 0x000000?<br/>ARP18 factory default"}
+  Z -->|"Yes"| ZF["DEBUG_ERROR naming ARP18<br/>fall back to the nominal period<br/>so the beacon still transmits"]
+  Z -->|"No"| B["Take the current hour<br/>from the RTC"]
+  ZF --> D
+  B --> C{"Is that hour's bit set?<br/>MSB-first: bit 23 = hour 0"}
+  C -->|"Yes"| D["Schedule at TR_NOM<br/>ARP05"]
+  C -->|"No"| E["Step forward by TR_NOM<br/>and test the next slot"]
+  E --> F{"Any slot found<br/>within 24 h?"}
+  F -->|"Yes"| D
+  F -->|"No"| G["INVALID_SCHEDULE<br/>reported with mask and interval"]
+```
+
+> **A mask of `0x000000` used to silence the beacon for the whole deployment.**
+> It is the factory default, so selecting `ARGOS_MODE=DUTY_CYCLE` and forgetting
+> `ARP18` was a one-step mistake with no visible symptom. Since 2026-08 it falls
+> back to the nominal period and says so at ERROR — a beacon transmitting too
+> often is a configuration to correct, a mute sealed tag is a lost deployment.
+
 ### Parameters
 
 Same as LEGACY, plus `ARP18 DUTY_CYCLE` (24-bit hex bitmask). `NTRY_PER_MESSAGE` behaves as in LEGACY (N>0 = N transmissions per entry, 0 = unlimited replay).
@@ -317,6 +454,47 @@ Minimal 3-byte packets. No GPS data — Kineis estimates position from Doppler f
 **Ignored**: `GNSS_EN`, `ARGOS_DEPTH_PILE`, `NTRY_PER_MESSAGE`, `DLOC_ARG_NOM` (no GPS data).
 
 **Used**: messages within a sequence follow the progressive Doppler-phase intervals (`SURFACING_BURST_INIT_S`/`STEP_S`/`MAX_S`, ARP40-42); `SURFACING_BURST_MAX_MSG` (ARP43) ends the sequence, then `TR_NOM` pauses before the next one. ⚠️ **Never deploy DOPPLER with ARP43=0** — 0 = unlimited, the sequence never ends and the device transmits continuously until the battery dies. `ARGOS_BLIND_EN` (ARP44) is force-disabled in this mode.
+
+### Burst sequence
+
+```mermaid
+sequenceDiagram
+	autonumber
+	participant Svc as ArgosTxService
+	participant Msg as Message counter
+	participant TX as Transmit
+	participant Timer as Pause timer
+	
+	Svc->>Msg: Sequence #1 starts<br/>(count=0)
+	Msg-->>Svc: Immediate dispatch
+	Svc->>TX: Doppler #1
+	TX-->>Svc: TX complete
+	
+	Msg->>Msg: count++
+	Svc->>Svc: interval = INIT_S<br/>ARP40
+	Svc->>TX: Doppler #2 in INIT_S
+	TX-->>Svc: TX complete
+	
+	Msg->>Msg: count++
+	Svc->>Svc: interval = INIT_S<br/>+ STEP_S ARP41
+	Svc->>TX: Doppler #3 in (INIT_S + STEP_S)
+	TX-->>Svc: TX complete
+	
+	rect rgba(200,150,255,0.3)
+	note right of Svc: Progressive sequence<br/>continues, capped<br/>at MAX_S (ARP42)
+	end
+	
+	Msg->>Msg: Reaches MAX_MSG<br/>ARP43?
+	alt Yes - sequence ends
+		Msg-->>Svc: Limit reached
+		Svc->>Timer: Arm TR_NOM pause<br/>ARP05
+		Timer-->>Svc: Wait TR_NOM seconds
+		Svc->>Msg: Reset count=0
+		Svc->>TX: Next sequence
+	else No - continue
+		Msg-->>Svc: Continue
+	end
+```
 
 ### Use case
 
@@ -384,6 +562,41 @@ SURFACE DETECTED (SWS)
   ║  → Cooldown timer starts (MIN_SURFACE_CYCLE_INTERVAL_S)    ║
   ╚══════════════════════════════════════════════════════════╝
 ```
+
+### Two-phase timing
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant SWS as Underwater sensor
+  participant TX as ArgosTxService
+  participant GPS as GNSS service
+  participant Pile as Depth pile
+  SWS->>TX: Surface detected
+  TX->>TX: Phase 1 — Doppler #1 immediate<br/>TCXO warmup skipped
+  Note over TX: Progressive spacing<br/>INIT_S, +STEP_S each ping,<br/>capped at MAX_S — ARP40/41/42<br/>bounded by MAX_MSG — ARP43
+  alt A valid GPS fix lands
+    GPS->>TX: SERVICE_LOG_UPDATED
+    TX->>TX: Phase 2 — GNSS packets
+    TX->>Pile: retrieve — MOST RECENT entries first
+    Note over Pile: retrieve_latest is non-consuming;<br/>each entry is replayed<br/>NTRY_PER_MESSAGE times — ARP19
+    TX->>TX: First GNSS TX immediate,<br/>then TR_NOM — ARP05
+  else No fix before MAX_MSG
+    TX->>TX: Burst ends on the message cap
+  end
+  TX->>Pile: Pile exhausted
+  TX->>TX: Presence heartbeat at the nominal period<br/>until the next surfacing
+  SWS->>TX: Dive detected
+  TX->>TX: Deschedule, arm the cooldown if due — UNP20
+```
+
+> **The heartbeat is not idle time.** The three paths that end a burst used to
+> return `SCHEDULE_DISABLED`, and only a dive-to-surface transition or a new
+> valid fix could clear that state — so an animal that stopped diving and was
+> not getting fixes went silent for the rest of the deployment. Since 2026-08 the
+> service drops to a position-less Doppler at the **nominal** period instead. The
+> burst cap (`ARP43`) still applies to the fast burst; the heartbeat sits an
+> order of magnitude below it.
 
 ### Parameters
 

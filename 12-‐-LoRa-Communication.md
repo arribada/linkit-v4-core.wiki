@@ -52,6 +52,216 @@ Complete reference for the **LoRa terrestrial communication subsystem** (RAK3172
 
 ---
 
+## LoRa TX Service Behavioral Flows
+
+### TX Scheduling Dispatch and Gates
+
+The LoRa TX service gates every transmission through the following checks, then dispatches to one of three schedulers based on `ARGOS_MODE` (ARP01):
+
+```mermaid
+flowchart TD
+  A["service_next_schedule_in_ms()"]
+  B{"Low-battery profile active<br/>and SOC below<br/>LB_CRITICAL_THRESH?"}
+  C["save_params then power down"]
+  D{"ARGOS_MODE == OFF?<br/>ARP01"}
+  E["SCHEDULE_DISABLED"]
+  F{"ARGOS_MODE — ARP01"}
+  G["schedule_duty_cycle<br/>hour mask ARP18"]
+  H["schedule_legacy<br/>TR_NOM ARP05"]
+  I["Phase 1 or Phase 2<br/>burst logic"]
+
+  A --> B
+  B -->|"Yes"| C
+  B -->|"No"| D
+  D -->|"Yes"| E
+  D -->|"No"| F
+  F -->|"DUTY_CYCLE"| G
+  F -->|"LEGACY"| H
+  F -->|"SURFACING_BURST"| I
+```
+
+> **Order matters here.** The critical-battery check runs *before* the mode
+> test, so a tag below `LB_CRITICAL_THRESH` powers down whatever mode it is in —
+> including `OFF`. Unlike the Argos service, LoRa has no cooldown or rate-limit
+> gate on this path; the cooldown is consulted in the dive and surfacing
+> handlers instead.
+
+**Gates (executed in order before mode dispatch):**
+1. **Mode OFF** — if `ARGOS_MODE = OFF`, service is disabled entirely
+2. **Critical Battery** — if `LB_EN=1` and `SOC < LB_CRITICAL_THRESH`, board powers down
+3. **Cooldown** (checked inside schedulers, not here) — when active, TX is held back by increasing next-schedule time
+
+**Scheduler modes dispatch to:**
+- **DUTY_CYCLE** — uses hourly mask (ARP09) to permit TX only in allowed hours
+- **LEGACY** — fixed nominal period (TR_NOM / ARP05) with optional jitter (ARP02 / ARP03)
+- **SURFACING_BURST** — phase-based: status heartbeat burst until GNSS fix, then position TX at nominal interval
+
+### Packet Type Decision
+
+Once a TX is scheduled, `service_initiate()` calls `m_scheduled_task`, which is set in `service_next_schedule_in_ms()` based on:
+
+```mermaid
+flowchart TD
+    A["TX scheduled"]
+    B{"Clock set<br/>and<br/>GNSS enabled?"}
+    C["Use status<br/>heartbeat"]
+    D["Enter<br/>depth-pile branch"]
+    E{"Depth pile<br/>has eligible<br/>entries?"}
+    F["Status heartbeat<br/>14-bit header:<br/>type, flags,<br/>battery only"]
+    G{"SENSOR_TX_ENABLE<br/>AXL/ALS/PH/etc?"}
+    H["GPS burst<br/>GPS_MULTI or<br/>GPS_SINGLE + deltas"]
+    I["Sensor burst<br/>GPS + sensor<br/>bitmask + data"]
+    
+    A --> B
+    B -->|Clock unset| C
+    B -->|Clock set| D
+    C --> F
+    D --> E
+    E -->|No eligible| F
+    E -->|Yes| G
+    G -->|Sensor disabled| H
+    G -->|Sensor enabled| I
+```
+
+**Depth pile:** Accumulates up to `ARGOS_DEPTH_PILE` (ARP16) of the most recent GPS/Fastloc entries from GNSS and sensor services. Retrieved in `retrieve_gps()` or `retrieve_sensor_single()` calls. The pile is **not** emptied between surfacings (persists across dives), so older positions from prior surfacings can still be sent if fresh fixes are slow to arrive.
+
+**Eligibility check:**
+- Entry has `valid=true` and `burst_counter > 0` (retries remaining)
+- Non-fix entries (CloudLocate, degraded PVT, NO_FIX) are **purged** when a real GPS fix arrives (see section [Gestion des GPS échoués](#gestion-des-gps-échoués-no_fix-dans-la-pile))
+
+### Device Error Backoff and Suspension
+
+When a TX fails (radio error, MAC timeout, etc.), the service increments a consecutive-error counter and enters an exponential backoff. After 3 strikes, TX is suspended for 1 hour (configurable), then a probe transmission is allowed through:
+
+```mermaid
+sequenceDiagram
+    participant Sched as Scheduler
+    participant Svc as LoRaTxService
+    participant KineisDevice
+    
+    Sched->>Svc: service_next_schedule_in_ms()
+    Svc-->>Sched: return time_until_next_tx
+    Sched->>Svc: service_initiate()
+    Svc->>KineisDevice: send(packet)
+    
+    alt TX Success
+        KineisDevice-->>Svc: KineisEventTxComplete
+        Svc->>Svc: m_consecutive_device_errors = 0
+        Svc-->>Sched: service_complete()
+    else TX Fails (MAC_TX_TIMEOUT, MAC_ERROR, etc.)
+        KineisDevice-->>Svc: KineisEventDeviceError
+        Svc->>Svc: if m_is_tx_pending: m_consecutive_device_errors++
+        
+        alt Errors < 3
+            Svc->>Svc: backoff = 2^(n-1) * 60s<br/>capped at 10m
+            Svc->>Svc: m_sched.set_earliest_schedule<br/>(now + backoff)
+            Svc-->>Sched: service_complete()<br/>with retry
+        else Errors >= 3 (SUSPENSION)
+            Svc->>Svc: m_device_error_suspend_until<br/>= now + 3600s (ARP_TX_ERROR_SUSPEND_S)
+            Svc-->>Sched: service_complete()<br/>no reschedule
+            Note over Svc: TX is SKIPPED<br/>for 1 hour
+        end
+    end
+    
+    alt After Suspension Expires
+        Sched->>Svc: service_initiate() [PROBE]
+        Note over Svc: m_consecutive_device_errors<br/>stepped back below MAX
+        Svc->>KineisDevice: send(packet) [ONE ATTEMPT]
+        
+        alt Probe Succeeds
+            KineisDevice-->>Svc: KineisEventTxComplete
+            Svc->>Svc: m_consecutive_device_errors = 0
+            Note over Svc: Suspension ends,<br/>normal TX resumes
+        else Probe Fails
+            KineisDevice-->>Svc: KineisEventDeviceError
+            Svc->>Svc: m_consecutive_device_errors = MAX
+            Svc->>Svc: m_device_error_suspend_until<br/>= now + 3600s
+            Note over Svc: Suspension re-armed<br/>for another hour
+        end
+    end
+    
+    Note over Svc: Surface event or<br/>successful TX clears<br/>suspension sooner
+```
+
+**Constants:**
+- `DEVICE_ERROR_MAX_CONSECUTIVE = 3`
+- `DEVICE_ERROR_BACKOFF_BASE_MS = 60000` (1 min)
+- `DEVICE_ERROR_BACKOFF_MAX_MS = 600000` (10 min)
+- `LORA_TX_ERROR_SUSPEND_S = 3600` (1 hour, configurable at build time)
+
+**Gate on error counting:** Only TX failures with `m_is_tx_pending=true` increment the counter. Warm-up or join failures that don't send a packet are logged but not counted, preventing false positives from blocking the service.
+
+### SURFACING_BURST Flow
+
+When the turtle surfaces and `ARGOS_MODE = SURFACING_BURST`, the TX service enters a two-phase burst:
+
+```mermaid
+sequenceDiagram
+    participant SWS as Underwater<br/>Sensor
+    participant GPS as GNSS Service
+    participant TX as LoRaTxService
+    participant Device as LoRa Device
+    
+    SWS->>TX: notify_peer_event(dry=true)
+    activate TX
+    Note over TX: m_is_surfacing_burst = true<br/>m_status_burst_count = 0<br/>m_has_gnss_fix_since_surfacing = false
+    
+    Note over TX: Phase 1: Status Burst
+    loop Every SURFACING_BURST_INIT_S + (count-1) * SURFACING_BURST_STEP_S
+        TX->>TX: m_status_burst_count++
+        TX->>TX: Check cached position<br/>(last GPS fix or Fastloc)
+        
+        alt Cached position available
+            TX->>Device: send(SENSOR packet<br/>with cached position)
+        else No cached position
+            TX->>TX: If FASTLOC_MODE=CLOUDLOCATE:<br/>wait GNSS_ACQ_TIMEOUT for raw
+            alt Raw data arrived
+                TX->>Device: send(CLOUDLOCATE packet)
+            else Timeout (no raw)
+                TX->>Device: send(STATUS heartbeat<br/>battery only)
+                Note over TX: First ping only,<br/>no cache:<br/>silence burst<br/>m_is_surfacing_burst = false
+            end
+        end
+        
+        alt Max messages reached
+            TX->>TX: m_is_surfacing_burst = false<br/>m_awaiting_surfacing = true
+            break End burst
+        end
+    end
+    
+    GPS->>TX: notify_peer_event(FIX received)
+    Note over TX: Phase 2: GNSS Position TX
+    TX->>TX: m_has_gnss_fix_since_surfacing = true<br/>Purge non-fix entries from depth pile
+    
+    loop Until depth pile empty or max messages
+        TX->>Device: send(GPS_MULTI or SENSOR<br/>with position(s))
+        TX->>TX: Use TR_NOM (ARP05) interval
+    end
+    
+    Note over TX: Burst ends, depths pile depleted
+    TX->>TX: m_is_surfacing_burst = false<br/>m_awaiting_surfacing = true<br/>Schedule status heartbeat at TR_NOM
+    
+    deactivate TX
+```
+
+**Phase 1 — Status Burst (battery + optional position):**
+- Fires immediately upon surface (or after DRY_TIME_BEFORE_TX)
+- Progressive interval: `INIT_S + (count-1) × STEP_S`, capped at `MAX_S`
+- Stops when `MAX_MSG` is reached or a GNSS fix arrives
+- Each ping carries the most recent cached position (GPS or Fastloc) if available
+
+**Phase 2 — GNSS Position TX:**
+- Triggered by the first real GPS fix since surfacing
+- TX immediately, then use nominal interval `TR_NOM` (ARP05)
+- Empties depth pile of eligible entries (up to the count field limit, 4-bit = 15 max)
+- Purges non-fix entries (CloudLocate, degraded PVT) before starting phase 2
+
+**Post-burst:**
+- Service sends status heartbeat at `TR_NOM` while waiting for next surfacing
+- Cooldown starts on dive (not on surface) — parity with Argos
+
+---
+
 ## Why ABP over OTAA for Turtles?
 
 | | OTAA | ABP |

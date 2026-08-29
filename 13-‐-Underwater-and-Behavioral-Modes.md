@@ -87,6 +87,35 @@ The dive also logs the v3 grid filler:
 prove radio silence across the window — that would need asserting no `TX START`
 appears for the whole delay.
 
+### SWS Detection and Service Reactions
+
+```mermaid
+sequenceDiagram
+    participant SWS as "UW_SENSOR<br/>(detector_state)"
+    participant ArgosR as "ArgosScheduler"
+    participant GPSR as "GPSScheduler"
+    participant Services as "TX Services"
+    
+    SWS->>SWS: Read ADC + 5-level<br/>detection
+    alt Dive Detected
+        SWS->>ArgosR: notify_underwater_state()<br/>(submerged=true)
+        ArgosR->>ArgosR: deschedule()
+        ArgosR->>Services: Cancel pending TX
+        SWS->>GPSR: notify_underwater_state()<br/>(submerged=true)
+        GPSR->>GPSR: Cancel acquisition
+        Note over Services: TX OFF, GNSS OFF
+    else Surface Detected
+        Note over SWS: Wait DRY_TIME_BEFORE_TX
+        SWS->>ArgosR: notify_underwater_state()<br/>(submerged=false)
+        ArgosR->>ArgosR: Set m_earliest_tx =<br/>now + dry_time
+        ArgosR->>ArgosR: reschedule()
+        ArgosR->>Services: Schedule pending TX
+        SWS->>GPSR: notify_underwater_state()<br/>(submerged=false)
+        GPSR->>GPSR: Resume acquisition
+        Note over Services: TX enabled (after<br/>DRY_TIME_BEFORE_TX)
+    end
+```
+
 ## A.3 Detection source
 
 Only **SWS analog** is supported. Previous sources (pressure, GNSS, SWS+GNSS) have been removed. The `UNDERWATER_DETECT_SOURCE` parameter (UNP10) has been retired — detection is enabled via `UNDERWATER_EN` (UNP01) alone.
@@ -465,6 +494,43 @@ $PARMW#010;UNP20=2700,UNP30=2\r
 $PARMW#00A;UNP20=2700\r
 ```
 
+### Cooldown Arm and Release Flow
+
+```mermaid
+sequenceDiagram
+    participant Animal as "Animal"
+    participant SWS as "UW_SENSOR"
+    participant TxSvc as "TX Service"
+    participant Cooldown as "Cooldown State"
+    participant Scheduler as "Scheduler"
+    
+    Animal->>SWS: Dive event
+    SWS->>TxSvc: notify_underwater_state()<br/>(submerged=true)
+    TxSvc->>TxSvc: Transmit (dive branch)
+    TxSvc->>Cooldown: set_cycle_complete(now)<br/>Trigger: AFTER_LAST_TX (UNP30)
+    Cooldown->>Cooldown: m_last_cycle_time = now
+    Cooldown->>Scheduler: Post wake task<br/>(MIN_SURFACE_CYCLE_INTERVAL_S)
+    
+    Note over Cooldown: Cooldown active
+    Note over SWS: SWS paused (no sampling)
+    
+    Animal->>SWS: Surface event (during cooldown)
+    SWS->>SWS: is_in_cooldown() = true
+    SWS->>Scheduler: Block reschedule
+    
+    par While Cooldown Active
+        Scheduler->>Scheduler: Wait interval
+    end
+    
+    Scheduler->>Cooldown: Wake task fires
+    Cooldown->>SWS: exit_cooldown_sleep()
+    SWS->>SWS: resume_from_cooldown()
+    SWS->>SWS: Reset state, re-emit<br/>current state
+    SWS->>TxSvc: notify_underwater_state()<br/>re-emitted
+    Note over Cooldown: Cooldown expired
+    Note over TxSvc: Services resume<br/>normal scheduling
+```
+
 ---
 
 # Part E — HAULED-Mode auto-detection (HMP00–HMP13)
@@ -634,6 +700,62 @@ struct HauledModeNoinit {
 ```
 
 Survives WDT reset, lost on power-off (clean restart from AT_SEA at next cold boot). CRC mismatch → struct zeroed, AT_SEA from boot.
+
+### HAULED Mode State Transitions
+
+```mermaid
+stateDiagram-v2
+    [*] --> AT_SEA: Cold boot
+    
+    AT_SEA --> HAULED: No UW event for<br/>HAULED_IDLE_THRESHOLD_H hours<br/>(HMP01, HMP00=1)
+    
+    HAULED --> AT_SEA: HAULED_RETURN_EVENTS<br/>consecutive dive events<br/>(HMP02, default=3)
+    
+    note right of AT_SEA
+        last_uw_event_rtc = now
+        uw_events_since_hauled = 0
+        Base TX cadence active
+        Entry: boot or 3+ dives
+    end note
+    
+    note right of HAULED
+        Overrides active:
+        Argos mode: HAULED_ARGOS_MODE
+        TX interval: HAULED_TR_NOM (HMP11)
+        GNSS: HAULED_GNSS_EN (HMP12)
+        Strategy: HAULED_GNSS_STRAT (HMP13)
+        Entry: dry for HMP01 hours
+    end note
+```
+
+### Override Priority Cascade
+
+```mermaid
+flowchart TD
+    A["get_argos_configuration<br/>called"] --> B{"LB_EN=1 AND<br/>battery less than<br/>LBP02?"}
+    B -->|YES| C["Apply LOW_BATTERY<br/>overrides"]
+    B -->|NO| D{"HAULED_DETECT_EN=1<br/>AND in_hauled?"}
+    D -->|YES| E["Apply HAULED<br/>overrides"]
+    D -->|NO| F{"MOORED_DETECT_EN=1<br/>AND is_moored?"}
+    F -->|YES| G["Apply MOORED<br/>overrides<br/>(narrow only)"]
+    F -->|NO| H{"is_zone_exclusion<br/>true?"}
+    H -->|YES| I["Apply OUT_OF_ZONE<br/>overrides"]
+    H -->|NO| J["NORMAL config"]
+    
+    C --> K["Return config"]
+    E --> K
+    G --> K
+    I --> K
+    J --> K
+```
+
+**Exactly one branch applies.** These are not layered writes where a later
+override amends an earlier one — `get_argos_configuration()` picks a single
+profile and returns it. The precedence is enforced by the guard expressions
+themselves: `hauled_will_override` is false whenever the low-battery profile is
+active, and `moored_will_override` is false whenever either of those is. So a
+tag on low battery is never also HAULED, and a HAULED tag is never also MOORED.
+
 
 ## E.7 Stuck-HAULED scenario (SWS hardware failure)
 

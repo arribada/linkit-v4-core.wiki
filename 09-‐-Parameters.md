@@ -356,8 +356,32 @@ These parameters control how the device detects whether the animal is submerged.
 | UNP01 | UNDERWATER_EN | false (UW: true) | **Enable underwater detection (SWS analog).** Must be enabled for marine deployments. When disabled, the device assumes it is always at the surface. |
 | ~~UNP10~~ | ~~UNDERWATER_DETECT_SOURCE~~ | — | **Removed.** Only SWS analog is supported. Detection is enabled solely via UNP01. Slot 96 reserved. |
 | UNP02 | DRY_TIME_BEFORE_TX | 0s | **Surface delay before TX.** Seconds the device must be at the surface before Argos TX is allowed. 0 = TX immediately on surfacing. Increase if false surface detections cause wasted TX attempts. |
-| UNP20 | MIN_SURFACE_CYCLE_INTERVAL_S | **2700** | **Surface cycle cooldown (seconds).** Minimum time between surface cycles. **0 = disabled.** Default: **2700** (45 min). Timer persists in noinit RAM. During cooldown: SWS is stopped, GPS and TX are disabled. A wake timer restarts SWS when cooldown expires. Range: 0-86400. |
+| UNP20 | MIN_SURFACE_CYCLE_INTERVAL_S | **2700** | **Surface cycle cooldown (seconds).** Minimum time between surface cycles. **0 = disabled.** Default: **2700** (45 min). Timer persists in noinit RAM. During cooldown: SWS is stopped, GPS and TX are disabled. A wake timer restarts SWS when cooldown expires. Range: 0-86400. **Requires `UNDERWATER_EN=1`** — see the note below. |
 | UNP30 | COOLDOWN_TRIGGER_MODE | **3** | **When to arm the cooldown timer.** The timer starts on the next dive after being armed. 0=AT_SURFACE (arm on surface detection), 1=END_OF_DOPPLER (arm when Doppler phase ends — GNSS fix or max messages), 2=AFTER_FIRST_GNSS (arm after first GNSS TX), 3=AFTER_LAST_TX (arm on every TX complete, timer restarts — default, backward compatible). |
+
+> **The surface-cycle cooldown needs the underwater sensor.** It measures the
+> gap between two successive **dives**, and both of its ends come from the SWS:
+> it is armed on a dive (`ServiceManager::set_cycle_complete`, called from the
+> TX services' underwater branch) and released by restarting the SWS so it
+> re-emits a surface event (`ServiceManager::exit_cooldown_sleep`). With
+> `UNDERWATER_EN=0` nothing can arm it and nothing could release it, so the
+> firmware ignores it outright and says so once in the log:
+>
+> ```
+> ServiceManager: MIN_SURFACE_CYCLE_INTERVAL_S=2700 is set but UNDERWATER_EN=0.
+> The surface-cycle cooldown only applies between two dives and needs the
+> underwater sensor at both ends, so it is ignored here. No effect on transmission.
+> ```
+>
+> This matters beyond tidiness because the cooldown **survives a reboot** in
+> `.noinit` RAM. A tag that ran with the sensor, took a cooldown, was then
+> reconfigured to `UNDERWATER_EN=0` and rebooted would otherwise come back with
+> that cooldown still stored: the TX service would gate itself on it, and the
+> release path — which only ever looks for a UW_SENSOR service — would find
+> nothing to restart. The beacon would stay silent for the rest of the
+> deployment. Setting the interval on a tag with no underwater sensor is
+> harmless; it simply does nothing.
+
 
 ## Sampling
 
