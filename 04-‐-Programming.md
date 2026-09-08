@@ -265,8 +265,8 @@ Example commands:
 ```
 $PARML#000;            # List all parameter keys
 $PARMR#000;            # Read all parameters
-$PARMR#00A;GNP01,ARP01 # Read specific parameters
-$PARMW#010;GNP01=1    # Write a parameter
+$PARMR#00B;GNP01,ARP01 # Read specific parameters
+$PARMW#007;GNP01=1    # Write a parameter
 $PWRON#001;3           # Power on satellite module
 ```
 

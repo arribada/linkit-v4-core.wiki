@@ -590,34 +590,34 @@ Send these commands one by one via BLE (LinkIt app) or USB terminal:
 
 ```
  GNSS timeouts (faster, save battery on GPS failure)
-$PARMW#00E;GNP09=180,GNP05=90\r
+$PARMW#012;GNP09=180,GNP05=90\r
 
  Safety shutdown timer (10 minutes max per cycle)
-$PARMW#00A;PWP01=600\r
+$PARMW#009;PWP01=600\r
 
  Duty cycle: active every 4th wakeup (~7 hours)
-$PARMW#009;PWP03=4\r
+$PARMW#007;PWP03=4\r
 
  GNSS for bird flight (airborne model, relaxed accuracy)
-$PARMW#015;GNP11=6,GNP21=10,GNP22=1\r
+$PARMW#018;GNP11=6,GNP21=10,GNP22=1\r
 
  Argos TX: no RX, 3 repetitions, no surface wait
-$PARMW#016;ARP32=0,ARP19=3,UNP02=0\r
+$PARMW#017;ARP32=0,ARP19=3,UNP02=0\r
 
  Disable underwater detection
-$PARMW#009;UNP01=0\r
+$PARMW#007;UNP01=0\r
 
  LEDs off (invisible on bird, save energy)
-$PARMW#00E;LDP01=0,LDP02=0\r
+$PARMW#00F;LDP01=0,LDP02=0\r
 
  Session shutdown: 3 TX then powerdown, no GNSS re-acquisition
-$PARMW#013;PWP05=3,GNP30=1\r
+$PARMW#00F;PWP05=3,GNP30=1\r
 
  Low battery: enable, no GPS, 2 Doppler TX, 90s interval
-$PARMW#01C;LBP01=1,LBP06=0,LBP14=2,ARP06=90\r
+$PARMW#020;LBP01=1,LBP06=0,LBP14=2,ARP06=90\r
 
  Profile name
-$PARMW#015;IDP11=RSPB_DEPLOY_V1\r
+$PARMW#014;IDP11=RSPB_DEPLOY_V1\r
 ```
 
 ## Reading Parameters
@@ -667,7 +667,7 @@ $SCALW#005;0,6,0\r          # Save to flash
 Look up current sea level pressure from a nearby weather station (hPa):
 
 ```
-$SCALW#00D;1,0,1013.250000\r    # Set sea level pressure
+$SCALW#00F;1,0,1013.250000\r    # Set sea level pressure
 $SCALR#003;1,0\r                 # Verify → 1013.250000
 ```
 
@@ -676,16 +676,16 @@ $SCALR#003;1,0\r                 # Verify → 1013.250000
 Place device at a **known temperature** (e.g., next to a reference thermometer showing 23.5°C):
 
 ```
-$SCALW#009;7,1,23.5\r       # Calibrate at 23.5°C (firmware measures 10 samples)
+$SCALW#008;7,1,23.5\r       # Calibrate at 23.5°C (firmware measures 10 samples)
 $SCALR#003;7,0\r             # Read offset → e.g., -1.2 (sensor was reading 1.2° too high)
 ```
 
-**Pass criteria:** `$SENSR#002;16,1\r` → thermistor_temp ≈ reference temp (±0.5°C)
+**Pass criteria:** `$SENSR#004;16,1\r` → thermistor_temp ≈ reference temp (±0.5°C)
 
 ### Step 5: Final verification
 
 ```
-$SENSR#004;255,10\r
+$SENSR#006;255,10\r
 ```
 
 Check in response:

@@ -179,13 +179,13 @@ Parameters are read and written using DTE commands. The most common parameters:
 
 ```
  Enable GPS with sea model, 240s timeout
-$PARMW#01C;GNP01=1,GNP05=240,GNP11=5
+$PARMW#019;GNP01=1,GNP05=240,GNP11=5
 
  Argos surfacing burst mode, 60s interval
-$PARMW#018;ARP01=5,ARP05=60
+$PARMW#010;ARP01=5,ARP05=60
 
  Enable underwater detection (SWS), fast sampling
-$PARMW#018;UNP01=1,UNP10=0,UNP03=2
+$PARMW#017;UNP01=1,UNP10=0,UNP03=2
 
  Read back all parameters to verify
 $PARMR#000;

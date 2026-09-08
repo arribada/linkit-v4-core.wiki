@@ -39,19 +39,34 @@ $N;COMMAND#LEN;ERROR_CODE\r
 
 ## Error Codes
 
+Source of truth: `enum class DTEError` in `core/protocol/dte_handler.hpp`.
+Keep this table in sync with it — nine of these eleven rows were wrong until
+2026-09-08, which sent readers hunting for the wrong defect (a `4` was read as
+"value out of range" when the beacon actually meant "the `#LEN` field does not
+match the payload you sent").
+
 | Code | Name | Description |
 |------|------|-------------|
 | 0 | OK | Success |
 | 1 | INCORRECT_COMMAND | Unknown command |
-| 2 | INCORRECT_DATA | Invalid data |
-| 3 | MISSING_ARGUMENT | Required argument missing |
-| 4 | VALUE_OUT_OF_RANGE | Value exceeds allowed range |
-| 5 | MESSAGE_TOO_LARGE | Payload exceeds max length (0xFFF) |
+| 2 | NO_LENGTH_DELIMITER | No `#` between the command name and the length |
+| 3 | NO_DATA_DELIMITER | No `;` between the length and the payload |
+| 4 | DATA_LENGTH_MISMATCH | `#LEN` does not equal the payload length. **`#LEN` is HEXADECIMAL** — see below |
+| 5 | INCORRECT_DATA | Payload could not be decoded |
 | 6 | PARAM_KEY_UNRECOGNISED | Unknown parameter key |
-| 7 | BAD_FORMAT | Malformed request |
-| 8 | DATA_LENGTH_MISMATCH | Payload length doesn't match #LEN |
-| 9 | UNEXPECTED_ARGUMENT | Too many arguments |
-| 10 | INVALID_ACCESS_CODE | Wrong SECUR access code |
+| 7 | VALUE_OUT_OF_RANGE | Value outside the parameter's min/max |
+| 8 | MISSING_ARGUMENT | Required argument missing |
+| 9 | BAD_FORMAT | Malformed field (e.g. a non-hex character in `#LEN`) |
+| 10 | MESSAGE_TOO_LARGE | Payload exceeds max length (0xFFF) |
+| 11 | UNEXPECTED_ARGUMENT | Too many arguments |
+| 12 | INVALID_ACCESS_CODE | Wrong SECUR access code |
+
+> **The `#LEN` field is hexadecimal, on three digits.** The firmware writes it
+> `"%03X"` and reads it back `"%3zX"` (`core/protocol/dte_protocol.hpp`), and the
+> comparison is exact. Decimal and hexadecimal agree up to a 9-character payload
+> and diverge from 10 on, so the mistake stays invisible while you only write
+> short parameters. `GNP52=4294967295` is 16 characters: send it as `#010`, not
+> `#016`.
 
 ---
 
@@ -158,7 +173,7 @@ Read one or more values by key, or all "P"-type parameters when called empty.
 
 ```
 $PARMR#000;\r                      # Read all configurable parameters
-$PARMR#00F;GNP01,ARP05,ARP01\r     # Read specific parameters
+$PARMR#011;GNP01,ARP05,ARP01\r     # Read specific parameters
 → $O;PARMR#01B;GNP01=1,ARP05=60,ARP01=2\r
 ```
 
@@ -205,7 +220,7 @@ Identical to PARMR but filters for "T"-type keys when called empty.
 
 ```
 $STATR#000;\r                  # Read all telemetry
-$STATR#00A;ART02,IDT03\r       # Read specific keys
+$STATR#00B;ART02,IDT03\r       # Read specific keys
 → $O;STATR#013;ART02=0,IDT03=V0.1\r
 ```
 
@@ -410,7 +425,7 @@ further away than `SAT_PREPASS_MAX_WAIT_S`.
 $PARMR#011;PPP07,PPP08,PPP09\r
 → $O;PARMR#01A;PPP07=0,PPP08=14,PPP09=0\r
 
-$PARMW#011;PPP07=1,PPP08=21\r
+$PARMW#010;PPP07=1,PPP08=21\r
 → $O;PARMW#000;\r
 ```
 
@@ -642,7 +657,7 @@ Args: `sensors_bitmask` (UINT), `timeout_s` (UINT, reserved for future GNSS acqu
 Use `255` (0xFF) for all sensors.
 
 ```
-$SENSR#004;255,10\r
+$SENSR#006;255,10\r
 → $O;SENSR#LEN;3700,80,1.013,22.5,45.2,48.8566,-2.3522,1.2,8,0.01,-0.02,0.98,23.1,42,36.5,0.0,0.0,0.0,31\r
 ```
 
@@ -692,7 +707,7 @@ Args: `sensor_id` (0-7), `offset`, `value` (float).
 | 7 | THERMISTOR |
 
 ```
-$SCALW#00D;1,0,1013.250000\r
+$SCALW#00F;1,0,1013.250000\r
 → $O;SCALW#000;\r
 ```
 
@@ -726,7 +741,7 @@ Auto-calibrate (offset=3): device must be on a flat, level surface. Firmware mea
 | 0 | Reset calibration (value ignored) | Current calibration offset (°C) |
 | 1 | Calibrate at known temperature in **°C** (firmware measures 10 samples, computes offset) | Current live temperature (°C) |
 
-Example: thermistor reads 22.3°C but the reference thermometer shows 24.0°C. Send `$SCALW#009;7,1,24.0\r` → firmware computes offset = +1.7°C and saves.
+Example: thermistor reads 22.3°C but the reference thermometer shows 24.0°C. Send `$SCALW#008;7,1,24.0\r` → firmware computes offset = +1.7°C and saves.
 
 ## SCALR -- Read Sensor Calibration
 
@@ -949,7 +964,7 @@ Two ways to drive the mode:
 ### Request
 
 ```
-$GNSSBCKP#003;<duration_s>\r
+$GNSSBCKP#LEN;<duration_s>\r
 ```
 
 | Arg | Type | Range | Description |
@@ -1117,7 +1132,7 @@ $COMCW#011;1,401650000,22,60\r
 
 **Manual start/stop:**
 ```
-$COMCW#015;1,401650000,22,0\r              # Start, no auto-stop
+$COMCW#010;1,401650000,22,0\r              # Start, no auto-stop
 → $O;COMCW#011;0,0,CW start OK
 ... (measurement) ...
 $COMCW#001;0\r                              # Stop

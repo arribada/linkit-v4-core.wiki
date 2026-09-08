@@ -488,7 +488,7 @@ Added across commits `dea5d734`, `86817d09`. Three audit-driven fixes:
 
 ```
 # 45 min cooldown with trigger after first GNSS TX
-$PARMW#010;UNP20=2700,UNP30=2\r
+$PARMW#012;UNP20=2700,UNP30=2\r
 
 # 45 min cooldown with default trigger (after last TX)
 $PARMW#00A;UNP20=2700\r

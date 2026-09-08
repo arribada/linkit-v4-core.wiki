@@ -127,10 +127,10 @@ $PARML#000;
 $PARMR#000;
 
  Read specific parameters
-$PARMR#00A;GNP01,ARP01
+$PARMR#00B;GNP01,ARP01
 
  Write a parameter
-$PARMW#010;GNP01=1,ARP01=2
+$PARMW#00F;GNP01=1,ARP01=2
 ```
 
 See [DTE Commands Reference](https://github.com/arribada/linkit-v4-core/wiki/06-%E2%80%90-DTE-commands) for the full command set.
