@@ -1410,7 +1410,7 @@ Les blocs suivent dans l'ordre `gps → fastloc_quality? → als → ph → pres
 | ALS | 17 | luminosité raw uint17 du LTR-303 (table conversion lux côté datasheet) |
 | PH | 14 | `encoded = pH × 1000` → decoder `pH = encoded / 1000` (ex: pH 7.200 = 7200) |
 | PRESSURE | 15 + 14 | pressure(15) + press_temp(14), voir formules détaillées ci-dessous |
-| SEA_TEMP | 14 | `encoded = (°C + 126) × 1000` → decoder `°C = encoded/1000 − 126` (EZO-RTD, steps 0.001°C) |
+| SEA_TEMP | 14 | `encoded = (°C + 126) × 100` → decoder `°C = encoded/100 − 126` (EZO-RTD, steps 0.01°C, plafond +37.83°C) |
 | THERMISTOR | 14 | `encoded = (°C + 40) × 100` → decoder `°C = encoded/100 − 40` (RSPB only, steps 0.01°C, **même slot mask que sea_temp**) |
 | AXL | 67 | axl_temp(14) + x_axis(15) + y_axis(15) + z_axis(15) + activity(8) — formules détaillées ci-dessous |
 
@@ -1436,32 +1436,44 @@ ex       : 25.30 °C → raw_14 = 6530 ; −10 °C → raw_14 = 3000
 range    : −40 à +123.83 °C (couvre LPS28DFW −40 à +85 °C)
 ```
 
-**Sea temp (EZO-RTD)** — ⚠️ **BUG FIRMWARE DÉTECTÉ — encoding déborde le champ 14 bits** :
+**Sea temp (EZO-RTD)** — ⚠️ **l'échelle n'est PAS la même que sur Argos** :
 ```
-firmware actuel : raw = (°C + 126.0) × 1000     [depth_pile.cpp:77]
+LoRa (ce champ, 14 bits) : raw = (°C + 126.0) × 100    decoder : °C = raw/100 − 126
+Argos (21 bits)          : raw = (°C + 126.0) × 1000   decoder : °C = raw/1000 − 126
 
-Pour T = -2°C (mer arctique) : raw = 124000 → champ 14b (max 16383) → débordement
-                                            → PACK_BITS tronque silencieusement
-Pour T = 0°C   :              raw = 126000 → débordement
-Pour T = 15°C  :              raw = 141000 → débordement
-Pour T = 35°C  :              raw = 161000 → débordement
-
-→ TOUTE température de mer normale est mal encodée.
-
-Le champ 14 bits ne permet d'encoder qu'environ -126°C à -109.6°C avec
-cette formule, ce qui n'a aucun sens physique pour de la mer.
-
-Fix probable côté firmware : `× 100` au lieu de `× 1000` (résolution 0.01°C
-au lieu de 0.001°C) → range -126°C à +37.83°C → couvre la plage marine OK.
-
-À reporter à l'équipe firmware. En attendant :
-  - Ne pas faire confiance à SEA_TEMP en field
-  - Si LPS28DFW présent : utiliser pressure_temp à la place (formule fiable)
-  - Pour RSPB : utiliser THERMISTOR (formule fiable, même slot)
-
-Si le fix `× 100` est confirmé en future release :
-  decoder : °C = raw / 100 − 126
+Pour T = 20 °C : LoRa raw = 14600      Argos raw = 146000
 ```
+
+Une seule valeur est mise en cache côté firmware, à l'échelle du champ le plus
+large (× 1000, celle d'Argos) ; c'est le constructeur LoRa qui divise par 10
+pour ce champ-ci. Ne pas transposer une formule d'un transport à l'autre.
+
+Historique, parce qu'il a produit de vraies données fausses :
+```
+avant 2026-05 : ce champ recevait la valeur × 1000 sans division
+                → 20 °C donnait 146000, le champ 14 bits plafonne à 16383
+                → PACK_BITS tronquait EN SILENCE
+                → toute température de mer réelle (> −109.6 °C) était fausse
+
+2026-05 (5e566e07) : le cache est passé à × 100 pour tenir ici. LoRa réparé,
+                mais Argos — dont le champ 21 bits n'avait aucun problème — a
+                perdu un facteur 10 de résolution et son décodeur documenté est
+                devenu faux : 20 °C s'y décodait −111,4 °C.
+
+2026-09 : le cache revient à × 100 côté fil LoRa (inchangé pour ce transport)
+                et à × 1000 côté Argos. Les deux décodeurs ci-dessus sont justes.
+```
+
+**Plage et plafond** : avec l'offset +126 sur 14 bits, ce champ couvre
+−126 à **+37.83 °C**. Une sonde immergée n'atteint jamais ce plafond ; une sonde
+restée au soleil sur le pont, ou un lagon tropical peu profond, peuvent le
+dépasser — et la troncature serait de nouveau silencieuse. Si ce cas se présente
+en exploitation, il faut re-baser l'offset (côté firmware **et** décodeur).
+
+**Attention à l'emplacement partagé** : ce champ transporte SEA_TEMP *ou*
+THERMISTOR selon le capteur compilé — offsets différents (+126 contre +40). Le
+build ne peut pas activer les deux (le CMake refuse), mais le décodeur doit
+savoir lequel était compilé.
 
 **Thermistor (RSPB only)** :
 ```

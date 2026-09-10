@@ -1294,6 +1294,14 @@ The frame is always emitted at full LDA2 size so that **CRC8 lands at byte 23**.
 
 **LinkIt V4 (marine):**
 - Sea temperature uses 21 bits (offset +126, scale ×1000)
+  - ⚠️ **LoRa uses a DIFFERENT scale for the same reading**: its field is 14 bits and
+    carries `(°C + 126) × 100` (decoder `raw/100 − 126`). One value is cached firmware-side
+    at this ×1000 scale and the LoRa builder divides by 10 for its narrower field. Never
+    transpose a formula from one transport to the other — see page 12.
+  - Between 2026-05-13 and 2026-09, this Argos field carried the ×100 value by mistake
+    (a LoRa-motivated fix applied to the shared encoder). Sea temperatures decoded with
+    the formula above over that window read ≈ −111 °C and should be discarded or rescaled
+    as `raw/100 − 126`.
 - Accelerometer: full format = temp(14) + X(15) + Y(15) + Z(15) + activity(8) = **67 bits**
 - No mortality field
 
