@@ -662,9 +662,9 @@ When battery drops below `LB_THRESHOLD` (%), the device switches to a parallel s
 | Normal param | LB equivalent | DTE Key | Description |
 |---|---|---|---|
 | ARGOS_MODE | LB_ARGOS_MODE | LBP04 | Mode in low battery |
-| TR_NOM | LB_ARGOS_TX_REPETITION | LBP06 | TX interval in LB |
-| GNSS_EN | LB_GNSS_EN | LBP05 | GPS in LB |
-| DUTY_CYCLE | LB_ARGOS_DUTY_CYCLE | LBP07 | Duty cycle mask in LB |
+| TR_NOM | LB_ARGOS_TX_REPETITION | **ARP06** (fw name `TR_LB`) | TX interval in LB, 30..1200 s |
+| GNSS_EN | LB_GNSS_EN | LBP06 | GPS in LB |
+| DUTY_CYCLE | LB_ARGOS_DUTY_CYCLE | LBP05 | Duty cycle mask in LB |
 | ARGOS_DEPTH_PILE | LB_ARGOS_DEPTH_PILE | LBP08 | Depth pile in LB |
 | GNSS_ACQ_TIMEOUT | LB_GNSS_ACQ_TIMEOUT | LBP09 | GPS timeout in LB |
 | NTRY_PER_MESSAGE | LB_NTRY_PER_MESSAGE | LBP11 | Retries in LB |
