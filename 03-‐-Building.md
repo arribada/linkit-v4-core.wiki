@@ -145,6 +145,8 @@ cmake -DENABLE_PRESSURE_SENSOR=1 -DENABLE_SEA_TEMP_SENSOR=1 ..
 | `LORA_RAK3172` | OFF | Use RAK3172-SiP LoRa module instead of Argos satellite. Mutually exclusive with `ARGOS_SMD`. |
 | `LORA_DCS_ENABLE` | `ON` in CMake, but **`OFF` as shipped by `build_linkitv4_lora.sh`** | Enforce LoRaWAN duty-cycle on the RAK3172 (`AT+DCS=1`) per ETSI EN 300 220. ⚠️ The effective default depends on **which script you run** — see [LoRa duty cycle: what actually ships](#lora-duty-cycle-what-actually-ships). |
 | `LORA_POWER_OFF_UNDERWATER` | OFF | On every dive event, cut `SAT_PWR_EN` to 0 V (module 0 µA, ~2 s full boot on next surface). Default OFF keeps Stop2 standby (~1.7 µA, ~10 ms wake) for short turtle surfacings. Turn ON only when surfacing duration is reliably > 10 s. |
+| `LORA_MOTION_EXT` | OFF | Append the 4-byte MOTION debug block to every LoRa frame but CloudLocate (Cyprus boat build). Requires `LORA_RAK3172=ON` and `ENABLE_AXL_SENSOR=ON`. See [LoRa-specific compile flags](#lora-specific-compile-flags-only-with-lora_rak3172on). |
+| `LORA_LINKCHECK` | OFF | Spend a depth-pile position only once LinkCheck says a gateway heard a frame carrying it (Cyprus boat build). Requires `LORA_RAK3172=ON`. See [LoRa-specific compile flags](#lora-specific-compile-flags-only-with-lora_rak3172on). |
 | `BATTERY_MONITOR_TYPE` | ANALOG (LINKIT), STC3117 (RSPB) | Battery monitor backend: `ANALOG` (nRF SAADC + voltage divider), `FAKE` (always 4.1 V), `STC3117` (I²C fuel gauge). Discharge profile selected via `BATTERY_CHEMISTRY` (ANALOG only). |
 | `BATTERY_CHEMISTRY` | `BATT_CHEM_NCR18650_3100_3400` (cmake), `BATT_CHEM_LS17500_2P` (SMD/LoRa build scripts) | Battery cell chemistry / discharge profile (ANALOG monitor only). See [Battery Chemistry Profiles](#battery-chemistry-profiles). |
 | `GPS_FAKE_POSITION` | 0 | Simulate GPS fix at Saint-Paul, Reunion |
@@ -276,6 +278,8 @@ Only one communication module can be active at a time. `ARGOS_SMD` and `LORA_RAK
 | `LORA_DCS_ENABLE=ON/OFF` | `ON` (CMake) / **`OFF` (`build_linkitv4_lora.sh`)** | Enforce LoRaWAN duty-cycle on the RAK3172 (EU868: 1 % / 0.1 % / 10 % per sub-band, per ETSI EN 300 220). `ON` → the driver sends `AT+DCS=1` during configure; `OFF` → `AT+DCS=0`. ⚠️ **`OFF` is legal only for RF bench testing in a shielded environment or on a private network** — a production EU deployment must be `ON`. Read [what actually ships](#lora-duty-cycle-what-actually-ships) before assuming. |
 | `LORA_TX_ERROR_SUSPEND_S` | 3600 | Seconds `LoRaTxService` stops transmitting after 3 consecutive device errors, before letting **one** probe TX through. `0` disables the suspension entirely, leaving only the capped exponential backoff (retry at most once per 10 min) — the field-test setting, exposed as `--no-tx-suspend`. A surface event clears the suspension regardless, so this mainly matters for periodic (LEGACY) deployments that have no saltwater switch. |
 | `LORA_POWER_OFF_UNDERWATER=ON/OFF` | **OFF** | On every dive event, cut `SAT_PWR_EN` to 0 V → module at 0 µA instead of ~1.7 µA Stop2 standby. Saves ~14 mAh/year on a turtle spending 95 % of life submerged, at the cost of ~2 s full boot (configure + join if OTAA) on the next surfacing. Default OFF keeps the fast 10 ms wake needed for short surfacings (sea turtle, diving bird). Turn ON only when surfacing duration is reliably > 10 s. |
+| `LORA_MOTION_EXT=ON/OFF` | **OFF** | Appends the 4-byte **MOTION** debug block to every uplink except CloudLocate: moored/underway, accelerometer hold-off, accelerometer wake-ups since the last transmitted frame, minutes since the last wake-up and since the last accelerometer-driven MOORED exit. It reads no sensor and changes no decision. GPS frames are sized against the DR limit minus 4 B (12 entries max at DR3 instead of 13). Adds `core/services/lora_packet_builder_motion.cpp` to the build. CMake stops with a fatal error unless `LORA_RAK3172=ON` and `ENABLE_AXL_SENSOR=ON`. **The payload decoder must know the block**: format in [12 — LoRa Communication § MOTION debug block](12-‐-LoRa-Communication.md#motion-debug-block-cyprus-build-lora_motion_ext). OFF keeps every other LoRa build byte-identical. |
+| `LORA_LINKCHECK=ON/OFF` | **OFF** | Every uplink carries a LinkCheckReq in FOpts (the payload is unchanged), and a depth-pile position is spent only once the network's LinkCheckAns says a gateway heard a frame carrying it. Out of coverage nothing is spent; the pile (`ARGOS_DEPTH_PILE`, up to 24 positions) goes out when coverage returns, so older positions reach the application after newer ones. Accounting in `LoRaTxService::apply_link_check`. CMake stops with a fatal error unless `LORA_RAK3172=ON`. OFF keeps every other LoRa build byte-identical. See [15 — Cyprus Boat Tracker](15-‐-Cyprus-Boat-Tracker.md). |
 
 ```bash
  Example: LoRa build with DCS ON, standby preserved during dives (default)
@@ -286,6 +290,9 @@ cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_POWER_OFF_UNDERWATER=ON ...
 
  Example: LoRa build with DCS explicitly enabled (EU production)
 cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DLORA_DCS_ENABLE=ON ...
+
+# Cyprus boat build: MOTION block + LinkCheck store-and-forward (needs the accelerometer)
+cmake -DBOARD=LINKIT -DLORA_RAK3172=ON -DENABLE_AXL_SENSOR=ON -DLORA_MOTION_EXT=ON -DLORA_LINKCHECK=ON ...
 
  Via the build script the switch is an env var or a flag, never the old
  negative DISABLE_LORA_DCS (see below):

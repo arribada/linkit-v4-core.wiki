@@ -13,7 +13,7 @@ Related pages:
 | Network | Private ChirpStack v4, EU868, OTAA, DR3 (SF9, 115 B payload), unconfirmed uplinks (`LRP13`=0), ADR off (`LRP11`=0) |
 | TX mode | LEGACY (`ARP01`): every fix is sent at once; `ARP05` = 1200 s heartbeat as a safety net |
 | Cadence | A fix every 5 min under way (`ARP11` = 300 s), hourly when moored (`MRP05` / `MRP06`) |
-| Frames | GPS_SINGLE / GPS_MULTI (up to 12 positions at DR3), SENSOR heartbeat when moored, STATUS. All but CloudLocate end with the 4-byte MOTION block |
+| Frames | GPS_SINGLE / GPS_MULTI (up to 12 positions at DR3), including GPS frames whose index 0 is a NO_FIX marker (`valid`=0), a dated proof of life; SENSOR heartbeat when moored (repeats the last fix with a fresh battery reading); STATUS (first frame after boot, idle heartbeat). All but CloudLocate end with the 4-byte MOTION block |
 | Store-and-forward | LinkCheck: a position is spent only once a gateway heard a frame carrying it. Up to 24 positions kept in RAM |
 | Power | Solar + 1S LiPo, no GNSS backup cell (`GNP52` = 0) |
 
@@ -30,11 +30,18 @@ The script pins six options that differ from the shared LoRa build. Its header e
 | `LORA_MOTION_EXT` | ON | OFF | 4-byte MOTION block on every frame but CloudLocate |
 | `LORA_LINKCHECK` | ON | OFF | Store-and-forward: positions spent only once heard |
 
+Both Cyprus flags default to OFF in `ports/nrf52840/CMakeLists.txt`, so every other LoRa build stays byte-identical:
+- `LORA_MOTION_EXT` compiles `core/services/lora_packet_builder_motion.cpp` in and appends the MOTION block. CMake stops with a fatal error without `LORA_RAK3172=ON` and `ENABLE_AXL_SENSOR=ON`. The script always sets it: an image without the block needs a script change.
+- `LORA_LINKCHECK` enables the LinkCheck accounting. CMake stops with a fatal error without `LORA_RAK3172=ON`. The script takes it from the environment and defaults to ON.
+- The host target `TrackerTestsCyprus` defines both.
+
 Image without store-and-forward, same options otherwise:
 
 ```
 LORA_LINKCHECK=OFF ./scripts/build_linkitv4_lora_cyprus.sh --clean
 ```
+
+The build directory is `ports/nrf52840/build/LINKIT_CYPRUS/`. Check the image name before flashing: `LinkIt_board_merged-<tag>.hex` for SWD, `LinkIt_board_dfu-<tag>.zip` for BLE DFU, and read the running version back with `PARMR IDT03`.
 
 ## Store-and-forward with LinkCheck
 
@@ -71,12 +78,24 @@ With the sky blocked, every acquisition stores a NO_FIX marker. In LEGACY each m
 
 Under `LORA_LINKCHECK`, consecutive markers now share one slot, as they already did in SURFACING_BURST (`e79ebb30`). Other builds keep the original line token for token.
 
+The replaced marker takes the date of the latest failed session and fresh NTRY credits. A valid fix purges every marker, delivered or not. On the wire a GPS frame therefore carries at most one marker, always at index 0 (`valid`=0; indexes 1-11 may be valid).
+
+A NO_FIX never triggers a TX, and a TX's frame type is chosen when it is scheduled:
+- In coverage with the sky blocked, the 20-min heartbeats alternate STATUS (6 B) and a GPS_SINGLE carrying only the marker (17 B).
+- Out of coverage, heartbeats carry the marker at index 0, ahead of the pending positions.
+
+Only the first marker of a run is appended. A sky-blocked run therefore no longer evicts pending positions, and nothing bounds how long they wait.
+
 ### What the IHM sees
 
-- **In coverage**, every position arrives once, at index 0.
-- **Out of coverage**, frames still go out, unheard, and grow: each carries every pending position, up to 12. At DR3 with the MOTION block that is 108 B, about 0.8 s of SF9 airtime.
-- **When coverage returns**, the backlog drains in 2 to 4 frames. Older positions arrive after newer ones, so the IHM must insert them by date.
-- **The pile keeps 24 positions**: 2 h under way at 5 min, a day moored. Older positions are evicted and never sent over LoRa; they remain in the flash log.
+- **In coverage**, a position normally arrives once, at index 0. Two exceptions:
+  - During or just after a backlog drain, the pile alternates two slots, so a fresh fix can miss its own frame and arrive one frame later at index ≥ 1.
+  - A heard frame during which the pile stored or evicted an entry spends one credit only, so its positions come again.
+- **A lost LinkCheck answer** (gateway heard, answer never reached the boat) counts as no answer. The positions come again in the following frames that read their slot, until one of them is answered or they are evicted.
+- **Unknown verdict** (no `+EVT:LINKCHECK` within 3 s, malformed line, request not sent): one credit per frame, up to NTRY (3) copies.
+- **Out of coverage**, frames go out unheard. They grow up to 12 positions while at most 12 are pending; beyond that they alternate between the newest 12 and the older remainder (e.g. 108, 17, 108, 34, 108, 50 B). A 108 B frame at DR3 is about 0.66 s of SF9 airtime.
+- **When coverage returns**, 2 to 4 heard frames drain the backlog in any order: the first heard frame may carry the older half. The IHM must insert positions by date.
+- **The pile keeps 24 entries**, and only an appended entry evicts: a valid fix, or the first marker of a sky-blocked run. While fixes keep coming, that is 2 h under way at 5 min and a day moored. While the GNSS fails, pending positions are not evicted and can arrive a day or more later. Evicted positions are never sent over LoRa; they remain in the flash log.
 - **Replay**, with the real encoder and the real pile, of a 2 h 30 outage starting at 10:00: 89 of 96 positions reached the IHM. The 7 missing ones are 10:00 to 10:30, evicted by the 24-position cap.
 
 ### Costs
@@ -88,7 +107,7 @@ Under `LORA_LINKCHECK`, consecutive markers now share one slot, as they already 
 
 ### Limits
 
-- **RAM only.** A reset or brown-out loses the pile, as before.
+- **RAM only.** A reset or brown-out loses the pile, the cached last fix and the MOTION wake-up count. The first frame after boot is a STATUS, because the pile is empty. Until the first fix, the RTC runs from `LAST_KNOWN_RTC` (behind by the time spent off) or from the virtual epoch 1, which decodes as day 1, HH:MM = time since boot. NO_FIX markers logged before that fix carry this date, and MOTION ages are measured against this clock. Valid fixes are dated from GNSS time and are not affected.
 - **"No answer" is not "not heard".** If a gateway hears the boat but its answer never reaches the boat (edge of coverage, gateway out of duty cycle), the tracker behaves as in an outage: full frames, positions sent again. The IHM merges the duplicates, and nothing is lost.
 - **A module that refuses `AT+LINKCHECK`.** After 3 failures in a row the driver stops asking for 24 frames, then asks again. Frames sent in the meantime use the old accounting. A single glitch costs one frame.
 - **DR4 / DR5.** The 4-bit count field carries 15 positions per frame. The positions left out keep their credits.
@@ -102,7 +121,13 @@ A host test reproduces it; it is not fixed. After any image-family change:
 1. Reprovision the full configuration.
 2. Read back `LRP02`, `LRP03`, `MRP00`, `AXP01` and `AXP03` with PARMR before sealing.
 
-**Factory reset.** Since `119f2fa9` (shared code, every firmware), the automatic factory reset (5 boots without reaching operation) and `FACTR` keep the identifiers, the RADIOCONF strings and the LoRa keys. `LRP07` (join mode), `LRP08` (band) and every mission setting return to their defaults.
+**Factory reset.** Since `119f2fa9` (shared code, every firmware), the automatic factory reset (5 boots without reaching operation) and `FACTR` keep the identifiers, the RADIOCONF strings and the LoRa keys. `LRP07` (join mode), `LRP08` (band) and every mission setting return to their defaults. The radio defaults (OTAA, EU868, DR3) match this deployment, so the tag keeps transmitting after such a reset, on mission defaults that change what the IHM receives:
+- TR_NOM 60 s, LEGACY;
+- `NTRY_PER_MESSAGE` 0: the LinkCheck accounting does nothing, and positions replay until evicted;
+- depth pile 16, DLOC 600 s, TX jitter on;
+- moored detection off (MOTION `moored` = 0).
+
+Expect up to one uplink a minute repeating the same positions; ETSI duty-cycle enforcement may space them further. Reprovision the tag (see [Device-side configuration](#device-side-configuration)).
 
 ## Device-side configuration
 
@@ -154,8 +179,7 @@ With LinkCheck, wake-ups reported by a frame that got no answer are carried agai
 | MOTION wake-ups on no answer | Carried again: 1, 13, 26 in successive frames |
 | Device errors, TX suspension | None |
 | BMA400 recovery (`%AXLFAIL`, `AXP03` = 0.02 g at rest) | 12 wake reads in the 45 s before the injected failure, 19 in the 60 s after; with the 3-try bound, the next wake read succeeded 7 s after the failure |
-| Other firmwares unchanged | KIM, SMD SPI, SMD UART, LoRa turtle and RSPB release images rebuilt at the commit: same sizes, same symbols, same `.bin` once the version tag is masked, same compile flags. The Cyprus image only gains `-DLORA_LINKCHECK=1` (+2184 B text, +48 B bss) |
-
+| Other firmwares unchanged | KIM, SMD SPI, SMD UART, LoRa turtle and RSPB release images rebuilt at the commit: same sizes, same symbols, same `.bin` once the version tag is masked, same compile flags. The Cyprus image only gains `-DLORA_LINKCHECK=1` (+2184 B text, +48 B bss). Same check for `e79ebb30` and `4fa8c5bf`: only the Cyprus image changes (`update_depth_pile` −4 B, `service_cancel` +12 B) |
 | NO_FIX markers without `e79ebb30` (sky blocked, no network) | The pile went from 1 to 11 markers in 15 min; the first fix purged them all |
 | Fixes during a network outage | 3 fixes kept their 3 credits after 10 min without a network; no reset |
 
