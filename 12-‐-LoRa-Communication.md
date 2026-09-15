@@ -56,13 +56,13 @@ Complete reference for the **LoRa terrestrial communication subsystem** (RAK3172
 
 | | OTAA | ABP |
 |---|---|---|
-| **Time to first TX** | 13–93s (join procedure) | **~3–4s** (no join needed) |
+| **Time to first TX** | 13–146 s (supervised join window) | **~3–4s** (no join needed) |
 | **After standby wake** | ~10ms (if already joined) | ~10ms |
 | **Security** | Session key rotation | Fixed session keys |
 | **Roaming** | Yes | No |
 | **Counter sync** | Automatic | Manual (needs flash persistence) |
 
-**Verdict: Use ABP for turtle trackers.** The 10–80s saved at each surfacing is critical when the animal surfaces briefly.
+**Verdict: Use ABP for turtle trackers.** The 10–143 s saved at each surfacing is critical when the animal surfaces briefly.
 
 > **Note:** ABP requires manual key provisioning on both the device and the network server (TTN/ChirpStack). Session keys are fixed for the device lifetime. Frame counter persistence is handled by the firmware via flash storage.
 
@@ -180,9 +180,11 @@ T=15.3s ✅ POSITION GPS ENVOYÉE
 ```
 T=0.0s  Surface → SWS
 T=3.0s  RAK3172 wake → AT+JOIN
-T=13-83s Join procedure (8 attempts × 10s worst case)
-T=83.1s AT+SEND status → ❌ trop tard, tortue a replongé
+T=13-146s Join procedure (fenêtre supervisée, voir le calcul ci-dessous)
+T=146.1s AT+SEND status → ❌ trop tard, tortue a replongé
 ```
+
+> **La fenêtre de join vaut 146 s**, et non 83 : `(8 × 7 s)` d'airtime plus fenêtres RX, `+ (7 × 10 s)` d'intervalle entre tentatives, `+ 20 s` de marge — constante `JOIN_WINDOW_MS`, `ports/nrf52840/core/hardware/lora_rak3172/lora_rak3172.hpp:175-181`. La formule « 8 attempts × 10 s worst case » annoncée ici jusqu'en 2026-09 oubliait le coût de chaque tentative elle-même. Ce chiffre est aussi la durée pendant laquelle la radio reste allumée à chaque dispatch quand la passerelle est absente : c'est lui qui gouverne le budget batterie en mode réseau indisponible.
 
 ### Timing cold-boot ABP (post-DFU / batterie remise)
 
