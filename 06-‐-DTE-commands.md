@@ -537,7 +537,7 @@ $SATDP#000;\r
 
 ## SMDDFU -- SMD Satellite DFU
 
-Manage SMD module firmware updates over SPI. Only on `ARGOS_SMD=ON` builds.
+Manage SMD module firmware updates over the compiled SMD transport (SPI by default, UART with `SMD_UART=ON`). Only on `ARGOS_SMD=ON` builds.
 
 | Action | Value | Description |
 |--------|-------|-------------|
@@ -589,7 +589,7 @@ $SATVF#001;1\r                 # verify + force re-write if mismatch
 
 Compares: `ARGOS_DECID` (IDP12) and `ARGOS_HEXID` (IDT06).
 
-If `match=0`, credentials will be synced to hardware automatically at the next TX (dirty flag mechanism).
+On SMD builds SATVF first pushes any pending credentials changed by PARMW (dirty flag) and reloads the MAC, then reads back. If `match=0` is still returned, it will not be fixed automatically at the next TX: run `$SATVF#001;1\r` (force) to rewrite the credentials from the config store.
 
 ### LoRa (RAK3172)
 
@@ -615,7 +615,7 @@ Compares (case-insensitive hex):
 >
 > This also applies to `SMDDFU 5` (version query) and `COMCW` start.
 
-> **SMD/KIM2:** the module must already be powered on (e.g. during a TX cycle)
+> **SMD:** SATVF (and SMDTST) power the SMD on automatically if it is off, then power it off again. **KIM2:** the module must already be powered on (e.g. during a TX cycle)
 > or use `$PWRON#001;3\r` to bring it up first.
 
 ---
