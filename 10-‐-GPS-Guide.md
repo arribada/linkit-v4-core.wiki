@@ -284,6 +284,32 @@ Recommended for short-surface tortues (surfacing < 30 s) where any local fix is 
 - Robustness R5: `gps_service.cpp::service_next_schedule_in_ms`
 - LED states: `core/sm/ledsm.cpp::LEDGNSSCloudLocateReady`, `LEDGNSSDeepIdle`, `LEDGNSSPowerOff`
 
+## D.10 Known limitation — LoRa terrestrial deployments without UW
+
+GNP52 deep-idle (finite or sentinel) only delivers a usable hot-start when **a peer event fires `reschedule(immediate=true)` on `GPSService`**. In practice, the only producer of that event today is `notify_underwater_state(false)` — emitted by `UWDetectorService` when SWS detects surfacing (see [service.cpp:570-571](../../core/services/service.cpp#L570-L571)). There is **no equivalent hook from `LoRaTxService`, `ArgosTxService`, or the system scheduler** that wakes the M10Q from PMREQ-backup before a scheduled TX.
+
+### Consequence for LoRa-only terrestrial tags with `UNP01=0`
+
+| `GNP52` value | Behaviour after the first GPS session |
+|---|---|
+| `0` (default) | Rail cut immediately at end of session. Next session = cold boot. Works, no hot-start. |
+| Finite `N` seconds | Deep-idle for N s. Scheduling gate ([gps_service.cpp:323-326](../../core/services/gps_service.cpp#L323-L326)) returns `SCHEDULE_DISABLED` during the window. Auto-off timer fires at N s, rail is cut, `service_reschedule(false)` re-arms a normal cold-start cycle. Still cold-start, but recoverable. |
+| `0xFFFFFFFF` (sentinel "never poweroff") | Rail stays on indefinitely. **No auto-off timer is armed.** The scheduling gate stays locked forever. With no UW/peer event ever firing `reschedule(immediate=true)`, **no further GPS session is ever scheduled — silent death after one acquisition.** |
+
+### Workarounds today
+
+- **Recommended for LoRa terrestrial without UW**: set `GNP52 = 0`. Cold-start every session. No hot-start benefit, but reliable.
+- **Alternative**: set `GNP52 = N` matching your GPS cadence so the auto-off timer fires *before* the next desired session. Rail stays warm during the window (saves the cold-boot inrush) but next session still goes through a cold acquisition — useful only when sessions are denser than N.
+- **Avoid** `GNP52 = 0xFFFFFFFF` on a tag without UW. The sentinel mode is designed for UW-driven deployments (typically sea turtles) where surfaced events guarantee the wake hook fires.
+
+### Potential fix (deferred — not in current scope)
+
+Add a `gps_service->wake_for_immediate_session()` hook callable from `LoRaTxService::service_initiate` (or from a system-wide pre-TX hook) so a programmed LoRa TX warms the M10Q ahead of its slot via `reschedule(immediate=true)`. This would unlock GNP52 sentinel mode on LoRa terrestrial deployments and deliver true hot-start TTFF (~1 s) between sessions.
+
+Not implemented as of 2026-05 — out of scope for the current DOPPLER-burst work. Tracked for a future LoRa-focused PR.
+
+**Source:** [gps_service.cpp:115-198](../../core/services/gps_service.cpp#L115-L198) (dispatch), [gps_service.cpp:287-326](../../core/services/gps_service.cpp#L287-L326) (scheduling gates), [lora_tx_service.cpp](../../core/services/lora_tx_service.cpp) (no GPS wake hook today). See also CLAUDE.md §7 "Known limitations".
+
 ---
 
 # Part E — RTC strategy
