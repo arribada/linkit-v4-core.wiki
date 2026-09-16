@@ -13,7 +13,7 @@ Complete reference for the **LoRa terrestrial communication subsystem** (RAK3172
 |---|---|---|
 | **Coverage** | Global satellite (CLS / Kineis) | Terrestrial gateway-dependent (range 2-30 km LoS per DR) |
 | **Module** | KIM2 (CLS) or STM32WL co-MCU (SMD) | RAK3172-SiP (SX1262) |
-| **Bus** | UART (KIM/SMD-UART) or SPI 125 kHz (SMD-SPI) | UART |
+| **Bus** | UART (KIM / SMD-UART 9600) or SPI 2 MHz (SMD-SPI) | UART |
 | **Protocol** | Argos legacy CLS (KIM) or A+ binary KMAC (SMD) | LoRaWAN MAC 1.0.3 |
 | **Security** | A+ KMAC AES-128 (SMD only) | LoRaWAN AppKey + session keys (OTAA) / fixed keys (ABP) |
 | **Power-off between TX** | Always — `SAT_PWR_EN=LOW` | Optional (`LORA_POWER_OFF_UNDERWATER`); default OFF → standby Stop2 ~1.7 µA |
