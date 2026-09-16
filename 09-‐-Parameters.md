@@ -766,7 +766,7 @@ Parameters specific to the SMD satellite module hardware (`ARGOS_SMD=ON` builds 
 | `0x08` | `0x08` | SHUTDOWN only (rejected by SMD builds without SHUTDOWN support, which then keep their default bitmap) | yes | SMD can enter SHUTDOWN (or STANDBY from its default bitmap) during idle lingering. Wake is a cold boot; the host waits only 50 ms and does not rewrite TCXO/LPM. Avoid. |
 | `0x10` | `0x10` | SPI: invalid, rejected (warning logged). UART: masked to `0x00` (NONE) and accepted | yes | SPI: module keeps its default bitmap (v2: `0x0F`), so it can enter STANDBY/SHUTDOWN with WKUP LOW. UART: module stays active. Avoid. |
 
-On RSPB (no wake-up pin) bits `0x08`/`0x10` are masked off by the driver, but `0x04` is still sent and read by the SMD as STANDBY with no host wake-up line. Keep `0x01` on RSPB.
+On RSPB V1 (no wake-up pin in the firmware BSP, SMD deep sleep not used) bits `0x08`/`0x10` are masked off by the driver, but `0x04` is still sent and read by the SMD as STANDBY with no host wake-up line. Keep `0x01` on RSPB.
 
 ### SPI / UART Commands
 
@@ -779,7 +779,7 @@ Values on the wire are in the **SMD firmware encoding**: `0x00`=NONE, `0x01`=SLE
 
 ### Wakeup Pin (STANDBY/SHUTDOWN only)
 
-LinkIt V4 only (RSPB has no wake-up line). The nRF drives `SAT_EXTWAKEUP` (nRF P0.30, pull-down) to SMD pad P23 = PB3 (WKUP3, shared with SWO). PB3 is a level signal: while it is HIGH the SMD never enters STANDBY or SHUTDOWN; a rising edge wakes it from STANDBY/SHUTDOWN, and that wake is a cold boot of the STM32WL. When `ARP60` (LinkIt encoding) includes STANDBY (0x08) or SHUTDOWN (0x10), the driver uses the pin as follows:
+LinkIt V4 only in the current firmware. RSPB V1: the BSP defines no `SAT_EXTWAKEUP` and SMD deep sleep is not used (whether PB3 is routed on the V1 PCB is still to be checked). RSPB V2 routes PB3, but there is no RSPB V2 BSP in the firmware yet. The nRF drives `SAT_EXTWAKEUP` (nRF P0.30, pull-down) to SMD pad P23 = PB3 (WKUP3, shared with SWO). PB3 is a level signal: while it is HIGH the SMD never enters STANDBY or SHUTDOWN; a rising edge wakes it from STANDBY/SHUTDOWN, and that wake is a cold boot of the STM32WL. When `ARP60` (LinkIt encoding) includes STANDBY (0x08) or SHUTDOWN (0x10), the driver uses the pin as follows:
 - **idle_enter**: WKUP LOW → SMD can sleep between TX
 - **idle_exit**: WKUP HIGH + 50ms delay → SMD wakes before next TX
 - **power_on**: WKUP HIGH → ensure wake from cold start

@@ -662,7 +662,7 @@ In Surfacing Burst mode with adaptive modulation (`ARP54=1, ARP01=5`), the RCONF
 - After **every TX complete**: pre-switch to VLDA4 while SMD is still powered on (live SPI, not deferred). The SMD always powers off with VLDA4 in flash.
 - **Doppler TX** (`process_doppler_burst`): SMD boots with VLDA4 already in flash → no RCONF write needed.
 - **GNSS TX** (`process_gnss_burst`): `ensure_modulation(LDK)` switches live (SMD already on from Doppler phase). After TX complete, pre-switch back to VLDA4.
-- **Wakeup pin** (`SAT_EXTWAKEUP`): nRF P0.30 to SMD PB3 (WKUP3). Driven HIGH before SAT_PWR_EN at power-on, LOW at stopped, and LOW at idle_enter only when ARP60 contains 0x08 or 0x10 (LinkIt encoding) and no packet is queued; raised again with a 50 ms wait at idle_exit. Only available on LinkIt V4 (RSPB has no wake-up line). Caveat: current firmware sends ARP60 to the SMD without translating it to the SMD encoding, see [09 Parameters, ARP60](09-‐-Parameters.md#smd-module-configuration).
+- **Wakeup pin** (`SAT_EXTWAKEUP`): nRF P0.30 to SMD PB3 (WKUP3). Driven HIGH before SAT_PWR_EN at power-on, LOW at stopped, and LOW at idle_enter only when ARP60 contains 0x08 or 0x10 (LinkIt encoding) and no packet is queued; raised again with a 50 ms wait at idle_exit. Only driven on LinkIt V4 (RSPB V1 BSP has no wake-up pin and does not use SMD deep sleep; RSPB V2 routes PB3 but has no firmware BSP yet). Caveat: current firmware sends ARP60 to the SMD without translating it to the SMD encoding, see [09 Parameters, ARP60](09-‐-Parameters.md#smd-module-configuration).
 
 ## LED Abstraction
 
