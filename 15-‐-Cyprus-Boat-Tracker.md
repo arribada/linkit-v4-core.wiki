@@ -148,6 +148,21 @@ These values are provisioned over DTE / PyLinkit, never in `template_conf`.
 
 > **Depth-pile values are DTE codes, not depths.** Codes 1, 2, 3, 4 and 8 are the depth itself; then 9 = 12, 10 = 16, 11 = 20 and 12 = 24 positions. `PARMW ARP16=24` is refused. A PARMW that contains a refused key still writes the other keys of the same message.
 
+## Tuning the wake-up engine
+
+In low power — the deployed mode (`AXL_SENSOR_POWER_MODE`=0) — the BMA400 wake-up engine refreshes its reference at **every** sample, at a fixed 25 Hz. It therefore detects a *change*, not a tilt: a slow movement, or holding the tag at a new angle, never wakes it. What wakes it is vibration.
+
+Two knobs, and they filter different things on a boat:
+
+| Key | Name | What it does |
+|---|---|---|
+| `AXP03` | AXL_SENSOR_WAKEUP_THRESH | Threshold, register step 15.625 mg at the 2 g range (0.094 g = register 6). Rejects **roll**, which is slow. |
+| `AXP04` | AXL_SENSOR_WAKEUP_SAMPLES | How long the motion must hold above the threshold: 1 to 8 samples, 40 ms each, so 40 to 320 ms. Rejects the **jolts** of wave slap. |
+
+`AXP04` only reached the low-power engine from `2fd9efb3`; before that the count was hardcoded to 4 (160 ms) and the parameter was inert on every deployed tag. A tag configured with 5 therefore goes from 160 to 200 ms the day it runs an image with that commit — set 4 to keep the previous behaviour, or 2 (80 ms) for an easier wake.
+
+Consequence to keep in mind for moored mode: a boat leaving **under engine** vibrates and trips the accelerometer exit within seconds. A **silent departure** (sail, tow, dragging mooring) may never trip it, and is caught by the GNSS exit at the next moored fix — up to `MOORED_DLOC` later. That is why `MOORED_GNSS_EN` stays on, and why `MOORED_DLOC` is the setting that bounds the blind window.
+
 ## MOTION debug block
 
 Every frame but CloudLocate ends with 4 bytes of moored-mode telemetry. The format and decoder detection rule are on [12 — LoRa Communication § MOTION debug block](12-‐-LoRa-Communication.md#motion-debug-block-cyprus-build-lora_motion_ext).
