@@ -118,11 +118,17 @@ Once the satellite power rail is active, flash the SMD firmware with the J-Link 
 
 ```bash
  Flash SMD firmware via J12
-nrfjprog --program <smd_firmware.hex> --sectorerase
-nrfjprog --reset
+# nrfjprog only supports Nordic chips: use an STM32 capable tool
+# J-Link (device STM32WL55JC, SWD):
+JLinkExe -device STM32WL55JC -if SWD -speed 4000 -autoconnect 1 -CommanderScript flash_smd.jlink
+#   flash_smd.jlink contains: r / loadfile <smd_firmware.hex> / r / g / exit
+# or STM32CubeProgrammer (ST-LINK):
+STM32_Programmer_CLI -c port=SWD -w <smd_firmware.hex> -v -rst
 ```
 
 > **Note:** The J12 probe targets the SMD module's MCU, not the nRF52840. Make sure the correct J-Link target is selected.
+
+> **Tip:** for bench flashing, build the nRF firmware with `SMD_FLASH_HOLD=ON` (test only, never ship): it powers the SMD, keeps the PA off on RSPB, releases SAT_RESET to high-Z, and parks the nRF so the board does not reset during SWD flashing.
 
 ## 2.2 - Via DFU (No J-Link Required)
 
