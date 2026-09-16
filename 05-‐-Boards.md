@@ -48,7 +48,7 @@ PMU::powerdown()
      - LEDs OFF
      - SENSORS_PWR OFF
      - GPS OFF + held in reset
-     - SAT module OFF + held in reset + VPA LOW
+     - SAT module OFF (SAT_PWR_EN LOW), SAT_RESET released (open-drain), VPA LOW on boards that have a VPA pin (RSPB)
      - SWS OFF
   3. VSYS_SEL → 1.8V (reduces DCDC quiescent)
   4. Configure reed switch pin as SENSE HIGH (wakeup source)
@@ -156,7 +156,7 @@ PARMW,AXP01,1          # Accelerometer enabled
 
 # LinkIt V4 SMD
 
-Uses the Arribada SMD module for Argos communication via SPI with the modern A+ protocol and built-in security.
+Uses the Arribada SMD module for Argos communication via SPI (default) or UART (`SMD_UART=ON`) with the modern A+ protocol and built-in security.
 
 ## Argos Packet Sizes
 
@@ -181,7 +181,7 @@ The SMD module uses a framed protocol with:
 
 ## SMD Credentials
 
-Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via individual `PARMW` calls on each ID/key/RCONF param, and automatically pushed to the SMD hardware at the next power-on via the **dirty flag mechanism**: credentials are written once at first boot (`m_credentials_dirty` flag set on init), then cleared after write. The flag is re-set whenever `ARGOS_HEXID`, `ARGOS_SECKEY`, or `ARGOS_RADIOCONF` are changed via DTE. This avoids redundant flash writes on every TX cycle. To verify what is actually programmed on the SMD hardware (or force a re-write if it differs from the config store), use **[SATVF](06-‐-DTE-commands.md#satvf----communications-credentials-verify)**.
+Before the SMD module can transmit, credentials must be configured. Credentials are written to the **config store** via individual `PARMW` calls on each ID/key/RCONF param, and automatically pushed to the SMD hardware at the next power-on via the **dirty flag mechanism**: credentials are written once at first boot (`m_credentials_dirty` flag set on init), then cleared after write. The flag is re-set whenever `ARGOS_DECID`, `ARGOS_HEXID`, `ARGOS_SECKEY`, or `ARGOS_RADIOCONF` are written via DTE (any write, even with the same value). On the SMD, RCONF, ID, address and key are written to its flash immediately; no separate save step is needed. This avoids redundant flash writes on every TX cycle. To verify what is actually programmed on the SMD hardware (or force a re-write if it differs from the config store), use **[SATVF](06-‐-DTE-commands.md#satvf----communications-credentials-verify)**.
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
@@ -194,9 +194,9 @@ Before the SMD module can transmit, credentials must be configured. Credentials 
 
 | Parameter | DTE Key | Default | Description |
 |-----------|---------|---------|-------------|
-| ARGOS_RADIOCONF_LDK | ARP51 | (factory) | RCONF for LDK modulation (16 bytes) |
-| ARGOS_RADIOCONF_LDA2 | ARP52 | (factory) | RCONF for LDA2 modulation (24 bytes) |
-| ARGOS_RADIOCONF_VLDA4 | ARP53 | (factory) | RCONF for VLDA4 modulation (3 bytes) |
+| ARGOS_RADIOCONF_LDK | ARP51 | (factory) | RCONF for LDK modulation (32 hex chars; LDK payload max 16 bytes) |
+| ARGOS_RADIOCONF_LDA2 | ARP52 | (factory) | RCONF for LDA2 modulation (32 hex chars; LDA2 payload max 24 bytes) |
+| ARGOS_RADIOCONF_VLDA4 | ARP53 | (factory) | RCONF for VLDA4 modulation (32 hex chars; VLDA4 payload max 3 bytes) |
 
 ```bash
  Via pylinkit — write each credential individually via PARMW (the legacy
@@ -219,7 +219,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --satvf
 | SATTX | Manual Argos satellite transmission |
 | SATDP | Start periodic Doppler TX calibration |
 | PASPW | Write pass prediction (AOP) data |
-| SMDDFU | SMD module firmware update (DFU over SPI). After DFU, a 3s LED feedback is shown (green=success, red=failure) via `led_handle::dispatch`, then LED restores to BLE connected state (blue). |
+| SMDDFU | SMD module firmware update (DFU over the compiled SMD transport, SPI or UART). After DFU, a 3s LED feedback is shown (green=success, red=failure) via `led_handle::dispatch`, then LED restores to BLE connected state (blue). |
 | SMDTST | SMD SPI connectivity test |
 | SATVF | **Replaces SMDCD** (removed in commit 32ab70f0). Verifies what's programmed on the SMD vs the config store; optional `force=1` triggers a re-write if mismatch. See [06 DTE commands § SATVF](06-‐-DTE-commands.md#satvf----communications-credentials-verify). |
 
@@ -227,7 +227,7 @@ pylinkit --device xx:xx:xx:xx:xx:xx --satvf
 
 | Feature | SMD | KIM |
 |---------|-----|-----|
-| Interface | SPI | UART |
+| Interface | SPI (default) or UART (`SMD_UART=ON`) | UART |
 | Protocol | A+ (modern, with security) | Legacy |
 | Long packet size | 24 bytes | 31 bytes |
 | Security | Built-in KMAC | None |
