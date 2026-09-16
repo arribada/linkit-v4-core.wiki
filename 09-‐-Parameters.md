@@ -104,7 +104,7 @@ These parameters control how and when the device transmits to Argos satellites.
 |-----|------|-------|---------|-------------|
 | ARP05 | TR_NOM | 30-1200s | **60** | **Nominal TX repetition period.** Time in seconds between consecutive satellite transmissions. Lower = more messages but higher power consumption. Argos requires minimum 30s between TX. For RSPB with SHUTDOWN_NTIME_SAT=3 and TR_NOM=60: 3 messages over ~3 minutes per session. |
 | ARP19 | NTRY_PER_MESSAGE | 0-86400 | 0 | **TX repetitions per message.** Number of times each depth-pile entry (position/sensor message) is transmitted, one TX slot per repetition. In LEGACY/DUTY_CYCLE/PASS_PREDICTION: N>0 = exactly N transmissions (N sweeps of the depth pile) then the entry goes inert; **0 = unlimited replay** — the pile keeps cycling (A→B→C→A…) until newer fixes evict the entries. In SURFACING_BURST: 0 = transmit once per fix. Typical: 3-6 to bound airtime and power. |
-| ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** Written to SMD via SPI at every boot (RAM-only register, not persisted in flash). Automatically skipped (set to 0) on the first TX after surfacing from underwater. 5s is safe for most conditions. |
+| ARP35 | ARGOS_TCXO_WARMUP_TIME | 0-30s | 5 | **TCXO warmup time before TX.** Written to the SMD (SPI or `AT+TCXO_WU`, in ms) at every SMD power-on (RAM-only register on the SMD, not persisted in flash). Set to 0 for the first TX of each SMD power-on when the nRF die temperature is at least 5 °C, and for the first TX after a dive event (underwater detection), then restored to this value for the following TX. 5s is safe for most conditions. |
 | ARP30 | ARGOS_TIME_SYNC_BURST_EN | BOOL | true | **Time-synchronized burst mode.** When enabled, the device aligns TX to Argos time slots for better satellite detection probability. Should be enabled for production deployments. |
 | ARP31 | ARGOS_TX_JITTER_EN | BOOL | true | **TX jitter.** Adds small random timing offset to prevent collisions when multiple devices transmit simultaneously. Should be enabled when deploying multiple trackers. |
 
@@ -752,22 +752,43 @@ Parameters specific to the SMD satellite module hardware (`ARGOS_SMD=ON` builds 
 
 | Key | Name | Default | Range | Description |
 |-----|------|---------|-------|-------------|
-| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **NOT IMPLEMENTED.** Parameter exists at slot 213 but is hidden (readable=false, writable=false). The `write_lpm()` SPI command is commented out in `smd_sat.cpp`. Since the SMD module is fully powered off between TX sessions, LPM would only be useful if the SMD stayed powered during idle — which is not the current design. Kept as a placeholder for future use. |
+| ARP60 | SMD_LPM_MODE | 0x01 | 0x01-0x1F | **SMD low-power bitmap for idle waits inside a session** (slot 214, readable and writable on `ARGOS_SMD=ON` builds). LinkIt encoding: `0x01`=NONE, `0x02`=SLEEP, `0x04`=STOP, `0x08`=STANDBY, `0x10`=SHUTDOWN. Applied when `ArgosTxService` initialises and written to the SMD (`write_lpm()`, SPI or `AT+LPM`) at each SMD power-on, unless the value is `0x01`, in which case nothing is written and the SMD keeps its own build default. **Warning, known defect in current firmware:** the value is sent unchanged, but the SMD firmware uses a different encoding (see table below), so every value other than `0x01` selects a different mode than its name. Keep `0x01` until the fix is released. |
+
+**SMD firmware LPM encoding** (same in SMD firmware main and v2, AT and SPI): `0x00`=NONE, `0x01`=SLEEP, `0x02`=STOP, `0x04`=STANDBY, `0x08`=SHUTDOWN. The LinkIt bitmap is the SMD bitmap shifted left by one bit. The SMD treats the value as a mask of allowed modes: when its stack asks for a mode that is not allowed, it falls back to the next shallower allowed mode, or stays fully active if there is none. While the wake-up line is HIGH and the mask allows STANDBY or SHUTDOWN, the SMD does not enter any low-power mode.
+
+**What current firmware actually does with each ARP60 value (LinkIt V4, wake-up pin present):**
+
+| ARP60 | Byte sent to SMD | SMD reads it as | WKUP released in idle? | Result |
+|-------|------------------|-----------------|------------------------|--------|
+| `0x01` | none (write skipped) | module build default (main: SLEEP; v2: `0x0F`) | no | WKUP stays HIGH during the session, so no STANDBY/SHUTDOWN (and with the v2 default, no low-power mode at all). Safe, recommended. |
+| `0x02` | `0x02` | STOP only | no | STOP can be entered even with WKUP HIGH; SLEEP requests are not honoured (module stays active). Over SPI the first transaction after STOP can be lost (driver retries). |
+| `0x04` | `0x04` | STANDBY only | no | WKUP never released, so STANDBY is not entered, and no other mode is allowed. No effect in practice. |
+| `0x08` | `0x08` | SHUTDOWN only (rejected by SMD builds without SHUTDOWN support, which then keep their default bitmap) | yes | SMD can enter SHUTDOWN (or STANDBY from its default bitmap) during idle lingering. Wake is a cold boot; the host waits only 50 ms and does not rewrite TCXO/LPM. Avoid. |
+| `0x10` | `0x10` | SPI: invalid, rejected (warning logged). UART: masked to `0x00` (NONE) and accepted | yes | SPI: module keeps its default bitmap (v2: `0x0F`), so it can enter STANDBY/SHUTDOWN with WKUP LOW. UART: module stays active. Avoid. |
+
+On RSPB (no wake-up pin) bits `0x08`/`0x10` are masked off by the driver, but `0x04` is still sent and read by the SMD as STANDBY with no host wake-up line. Keep `0x01` on RSPB.
 
 ### SPI / UART Commands
 
 | Interface | Read | Write |
 |-----------|------|-------|
 | SPI | `0x11` → 1 byte bitmap | `0x12` (REQ) → ACK, then `0x13` + bitmap |
-| UART | `AT+LPM=?` → `+LPM=0xNN` | `AT+LPM=0xNN` → `+OK` |
+| UART | `AT+LPM=?` → `+LPM=0xNN` (v2 with a forced mode: `+LPM=0xNN,0xFF`) | `AT+LPM=0xNN` → `+OK` (hex only) |
+
+Values on the wire are in the **SMD firmware encoding**: `0x00`=NONE, `0x01`=SLEEP, `0x02`=STOP, `0x04`=STANDBY, `0x08`=SHUTDOWN. They differ from the LinkIt `ARP60` encoding (see ARP60 above).
 
 ### Wakeup Pin (STANDBY/SHUTDOWN only)
 
-When LPM includes STANDBY (0x08) or SHUTDOWN (0x10), the `SAT_WKUP` GPIO (PB3 on STM32WL) controls sleep entry/exit:
+LinkIt V4 only (RSPB has no wake-up line). The nRF drives `SAT_EXTWAKEUP` (nRF P0.30, pull-down) to SMD pad P23 = PB3 (WKUP3, shared with SWO). PB3 is a level signal: while it is HIGH the SMD never enters STANDBY or SHUTDOWN; a rising edge wakes it from STANDBY/SHUTDOWN, and that wake is a cold boot of the STM32WL. When `ARP60` (LinkIt encoding) includes STANDBY (0x08) or SHUTDOWN (0x10), the driver uses the pin as follows:
 - **idle_enter**: WKUP LOW → SMD can sleep between TX
 - **idle_exit**: WKUP HIGH + 50ms delay → SMD wakes before next TX
 - **power_on**: WKUP HIGH → ensure wake from cold start
 - **stopped**: WKUP LOW → release before power cut
+- WKUP is lowered in idle only when no packet is already queued, so the normal surfacing path (packet queued before power-on) never releases it.
+
+> **Note:** after a STANDBY/SHUTDOWN wake the SMD has cold-booted: RAM settings (TCXO warm-up, forced LPM, and after SHUTDOWN the allowed LPM bitmap) are back to defaults, and the SMD firmware recommends waiting about 100 ms or polling `AT+PING=?` before talking to it. Current LinkIt firmware waits 50 ms and does not rewrite them. With current firmware, also note that `ARP60=0x08` is sent untranslated and selects SMD SHUTDOWN (see ARP60).
+>
+> **Warning:** the STANDBY wake path has not been validated on hardware. During a bench test (2026-09) an SMD that had accepted STANDBY stopped answering on SPI until it was power-cycled. Do not enable STANDBY/SHUTDOWN on deployed units.
 
 ---
 
