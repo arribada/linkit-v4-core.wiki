@@ -343,7 +343,7 @@ The SMD module supports two transport layers, selected at **compile time**:
 | | SPI (default) | AT/UART (`SMD_UART=ON`) |
 |---|---|---|
 | **Protocol** | Binary Protocol A+ (64-byte full-duplex frames) | Text-based AT commands (`AT+CMD=<params>\r\n`) |
-| **Interface** | SPI Master (125kHz, Mode 0) | Async UART |
+| **Interface** | SPI Master 2 MHz, Mode 0 (SPIM2; LinkIt V4: SCK P0.08, MOSI P0.06, MISO P0.07, CS P0.09; RSPB CS P0.05) | Async UART 9600 8N1 (UARTE1). Not validated on hardware in the current release (RX/TX orientation swapped for the SMD on LinkIt V4). `build_linkitv4_smd.sh` does not forward `SMD_UART`: configure CMake manually |
 | **CMake flag** | Default (no extra flag needed) | `-DSMD_UART=ON` |
 | **Compile define** | `SMD_SPI=1` | `SMD_UART=1` |
 
