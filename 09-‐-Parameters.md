@@ -543,19 +543,29 @@ applies when the current time sits outside every computed window.
 
 # Camera (RunCam)
 
-Compiled in on the LinkIt V4 KIM build (`ENABLE_CAM_SENSOR=1`), disabled by
-default. ⚠️ `RunCam::power_on()` / `power_off()` busy-wait 2.1 s on
-`PMU::delay_ms` with no scheduler yield, so every toggle freezes the cooperative
-scheduler for that long — keep the periods generous.
+Not compiled in by default on any board. A camera build is an explicit choice:
+`CAM_ENABLE=1 ./scripts/build_linkitv4_kim.sh` (sets `ENABLE_CAM_SENSOR=1`;
+mutually exclusive with `BUZZER_ENABLE`, they share `GPIO_EXT_GPIO5`). The
+parameters below are only advertised by `PARMR`/`PARMW` on such a build.
+
+The camera's power sequences (LDO + a 2 s press on its power button) run as
+scheduler tasks, so a toggle costs nothing to GNSS / TX / SWS. The one place
+that blocks for the sequence is the shutdown path (`Service::stop()`, the
+session timeout): there the camera must really have closed its SD card file
+before the rail is cut. The cycle always starts with the OFF period.
 
 | Key | Name | Type | Range | Description |
 |-----|------|------|-------|-------------|
-| CAP01 | CAM_ENABLE | BOOL | 0/1 | Enable the camera service. |
-| CAP02 | CAM_TRIGGER_ON_SURFACED | BOOL | 0/1 | Trigger a capture on surfacing. |
-| CAP03 | CAM_TRIGGER_ON_AXL_WAKEUP | BOOL | 0/1 | Trigger a capture on an accelerometer motion wake-up. |
-| CAP04 | CAM_PERIOD_ON | UINT | 0..2³²-1 | Time the camera stays powered (s). |
+| CAP01 | CAM_ENABLE | BOOL | 0/1 | Enable the camera service (default 0 — must be set device-side). |
+| CAP02 | CAM_TRIGGER_ON_SURFACED | BOOL | 0/1 | Start a capture on surfacing, if the camera is off. A capture already running is never cut short. |
+| CAP03 | CAM_TRIGGER_ON_AXL_WAKEUP | BOOL | 0/1 | Start a capture on an accelerometer motion wake-up, if the camera is off. Same rule. |
+| CAP04 | CAM_PERIOD_ON | UINT | 0..2³²-1 | Time the camera stays powered (s). 0 disables the service. |
 | CAP05 | CAM_PERIOD_OFF | UINT | 0..2³²-1 | Time between captures (s). |
-| LBP13 | LB_CAM_EN | BOOL | 0/1 | Camera enable in low-battery mode. |
+| LBP13 | LB_CAM_EN | BOOL | 0/1 | Camera enable in low-battery mode (with `LBP01`; default 0 = camera off in LB). |
+
+The camera is usable underwater, so it is never descheduled by a dive and
+ignores the surfacing cooldown (D.6 in
+[Underwater & Behavioral Modes](13-%E2%80%90-Underwater-and-Behavioral-Modes)).
 
 ---
 
