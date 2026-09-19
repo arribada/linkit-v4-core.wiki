@@ -45,6 +45,7 @@ Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nr
 ## A.2 SMD SPI specifics
 
 - **Module**: Arribada SMD (STM32WL co-MCU)
+- **Pins (LinkIt V4)**: nRF SPIM2 on P0.08 (SCK), P0.06 (MOSI), P0.07 (MISO), **chip-select on P0.09** — i.e. `GPIO_EXT_GPIO3/1/2/4`. P0.09 is also the camera rail enable (`CAM_PWR_EN`), so **an SMD SPI build cannot carry the camera** (`CAM_ENABLE`): the driver in `smd_sat_cmd_spi.cpp` owns that pin. Use KIM2 or SMD UART for a camera tag.
 - **Transport**: SPI 125 kHz, full-duplex 64-byte frames (binary protocol A+)
 - **Security**: A+ KMAC authentication with 128-bit AES seckey (`IDP13 ARGOS_SECKEY`)
 - **Modulation switching**: `smd_sat.cpp::switch_modulation()` — `set_radio_conf` (the SMD writes the RCONF to flash immediately) + `save_radio_conf` (no-op on the SMD, kept for KIM compatibility) + `load_kmac_profil(1)` to reload the MAC; deferred to the next power-on if the SMD is off
@@ -63,6 +64,7 @@ Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nr
 - **Cmd layer**: [`smd_sat_cmd_at.hpp`](../../ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd_at.hpp) instead of `smd_sat_cmd_spi.cpp`
 - **Same A+ KMAC semantics** as SMD SPI; same FAST/SAFE autofallback infrastructure (the driver-level FAST/SAFE delays in `smd_sat.cpp` are shared; the SPI-level delays such as inter-frame, retry and the 150 ms READ_SPIMAC_STATE delay do not apply, the AT layer uses its own per-command timeouts)
 - **Used on RSPB** (build script `build_rspb.sh`) and as an alternate LinkIt V4 build variant
+- **Leaves SPIM2 and P0.09 untouched**: `SmdSatCmdAt` is instantiated instead of `SmdSatCmdSpi`, and nothing else references `SPI_SATELLITE`. It is therefore the only SMD transport compatible with the camera option (`CAM_PWR_EN` on P0.09)
 - **The cmd_delay / cmd cascade / opcode whitelist machinery is SPI-specific** — UART variant has different ones, less prone to the SPI cascade failure mode
 
 ## A.4 Cross-variant shared parameters

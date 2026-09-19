@@ -548,6 +548,18 @@ Not compiled in by default on any board. A camera build is an explicit choice:
 mutually exclusive with `BUZZER_ENABLE`, they share `GPIO_EXT_GPIO5`). The
 parameters below are only advertised by `PARMR`/`PARMW` on such a build.
 
+**Pins and satellite-module compatibility (LinkIt V4).** The camera uses P0.09
+(`CAM_PWR_EN`, `GPIO_EXT_GPIO4`: high = camera rail on) and P0.16
+(`CAM_PWR_BUTT`, `GPIO_EXT_GPIO5`: high for 2 s = one press on the camera's
+power / stop-record button). **KIM2: compatible**, nothing else uses P0.09.
+**SMD SPI: incompatible** — P0.09 is that transport's chip-select (SPIM2, see
+[11 — Satellite Communication](11-‐-Satellite-Communication.md) § A.2).
+**SMD UART: compatible** — the SPI driver is not even linked, so P0.09 is free;
+it is the transport to use for a camera on an SMD base. A trial build
+(`-DARGOS_SMD=ON -DSMD_UART=ON -DCAM_ENABLE=1`) compiles cleanly, but the
+combination has never run on hardware and `build_linkitv4_smd.sh` does not pass
+`CAM_ENABLE` yet. RSPB has no camera pins.
+
 The camera's power sequences (LDO + a 2 s press on its power button) run as
 scheduler tasks, so a toggle costs nothing to GNSS / TX / SWS. The one place
 that blocks for the sequence is the shutdown path (`Service::stop()`, the
