@@ -629,7 +629,7 @@ Three mutually exclusive satellite/radio communication modules, selected at buil
 | Module | Interface | Baud Rate | Files | Build Flag |
 |--------|-----------|-----------|-------|------------|
 | **KIM2** | UART async (AT commands) | 9600 | `ports/nrf52840/core/hardware/kim2/` | Default (no flag) |
-| **SMD** | SPI (A+ protocol) | N/A | `ports/nrf52840/core/hardware/smd_sat/` | `-DARGOS_SMD=ON` |
+| **SMD** | SPI 2 MHz (A+ binary, default) or UART async AT (`-DSMD_UART=ON`) | SPI: N/A, UART: 9600 | `ports/nrf52840/core/hardware/smd_sat/` | `-DARGOS_SMD=ON` |
 | **LoRa RAK3172** | UART async (RUI3 AT commands) | 115200 | `ports/nrf52840/core/hardware/lora_rak3172/` | `-DLORA_RAK3172=ON` |
 
 All three implement the `KineisDevice` interface and use the `EventEmitter<Listener>` pattern. KIM2 and SMD are used by `ArgosTxService`; LoRa RAK3172 is used by `LoRaTxService`.
@@ -639,16 +639,17 @@ All three implement the `KineisDevice` interface and use the `EventEmitter<Liste
 The SMD module (STM32WL) is **fully powered off** between communication sessions (`SAT_PWR_EN=LOW`). At each session, the boot sequence is:
 
 ```
-power_on (150ms) → SPI boot wait (100ms) → ping → state_load_kmac → idle → TX
+powering_on: RESET LOW, VDD discharge (50 ms FAST / 100 ms SAFE, skipped if off >= 5 s), WKUP HIGH (LinkIt V4), SAT_PWR_EN HIGH, wait 20 ms FAST / 50 ms SAFE, release RESET
+  -> SPI boot wait (30 ms FAST / 100 ms SAFE) -> idle_pending (SPI init, ping) -> state_load_kmac -> transmit_pending (packet queued) or idle
 ```
 
 **state_load_kmac** handles initialization on every boot:
 
 | Step | Condition | Duration | Description |
 |------|-----------|----------|-------------|
-| Deferred RCONF | Only on error recovery | ~180ms | Write RCONF + save + KMAC reload |
+| Deferred RCONF | Only if `switch_modulation()` was called while the SMD was off (separate path: MAC_ERROR recovery rewrites the master RCONF) | ~120ms + SPI | Write RCONF (flash write on the SMD) + save (no-op on SMD) + KMAC reload |
 | Credentials | Only if dirty (DTE write) | ~240ms | Write ID, ADDR, seckey. Skip master RCONF if adaptive modulation ON. Force KMAC reload. |
-| KMAC load | Only on first boot or after credential/RCONF change | 500ms | `load_kmac_profil(1)` — skipped on normal power cycles (profile persisted in SMD flash) |
+| KMAC load | After credential/RCONF change, when the BLIND profile is active, or when returning from BLIND to BASIC | 500ms | `load_kmac_profil(1)` — skipped on normal power cycles (profile persisted in SMD flash) |
 | TCXO warmup | Always | ~30ms | `write_tcxo_warmup()` — RAM-only register, lost on power cycle |
 | LPM mode | Only if != NONE | ~30ms | `write_lpm()` — RAM-only register, lost on power cycle |
 
@@ -661,7 +662,7 @@ In Surfacing Burst mode with adaptive modulation (`ARP54=1, ARP01=5`), the RCONF
 - After **every TX complete**: pre-switch to VLDA4 while SMD is still powered on (live SPI, not deferred). The SMD always powers off with VLDA4 in flash.
 - **Doppler TX** (`process_doppler_burst`): SMD boots with VLDA4 already in flash → no RCONF write needed.
 - **GNSS TX** (`process_gnss_burst`): `ensure_modulation(LDK)` switches live (SMD already on from Doppler phase). After TX complete, pre-switch back to VLDA4.
-- **Wakeup pin** (`SAT_EXTWAKEUP`): driven HIGH at power_on, LOW at stopped/idle_enter (for STANDBY/SHUTDOWN LPM modes). Only available on LinkIt V4 board.
+- **Wakeup pin** (`SAT_EXTWAKEUP`): nRF P0.30 to SMD PB3 (WKUP3). Driven HIGH before SAT_PWR_EN at power-on, LOW at stopped, and LOW at idle_enter only when ARP60 contains 0x08 or 0x10 (LinkIt encoding) and no packet is queued; raised again with a 50 ms wait at idle_exit. Only driven on LinkIt V4 (RSPB V1 BSP has no wake-up pin and does not use SMD deep sleep; RSPB V2 routes PB3 but has no firmware BSP yet). Caveat: current firmware sends ARP60 to the SMD without translating it to the SMD encoding, see [09 Parameters, ARP60](09-‐-Parameters.md#smd-module-configuration).
 
 ## LED Abstraction
 

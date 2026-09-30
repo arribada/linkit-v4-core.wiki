@@ -13,7 +13,7 @@ Complete reference for the **LoRa terrestrial communication subsystem** (RAK3172
 |---|---|---|
 | **Coverage** | Global satellite (CLS / Kineis) | Terrestrial gateway-dependent (range 2-30 km LoS per DR) |
 | **Module** | KIM2 (CLS) or STM32WL co-MCU (SMD) | RAK3172-SiP (SX1262) |
-| **Bus** | UART (KIM/SMD-UART) or SPI 125 kHz (SMD-SPI) | UART |
+| **Bus** | UART (KIM / SMD-UART 9600) or SPI 2 MHz (SMD-SPI) | UART |
 | **Protocol** | Argos legacy CLS (KIM) or A+ binary KMAC (SMD) | LoRaWAN MAC 1.0.3 |
 | **Security** | A+ KMAC AES-128 (SMD only) | LoRaWAN AppKey + session keys (OTAA) / fixed keys (ABP) |
 | **Power-off between TX** | Always — `SAT_PWR_EN=LOW` | Optional (`LORA_POWER_OFF_UNDERWATER`); default OFF → standby Stop2 ~1.7 µA |
@@ -266,13 +266,13 @@ sequenceDiagram
 
 | | OTAA | ABP |
 |---|---|---|
-| **Time to first TX** | 13–93s (join procedure) | **~3–4s** (no join needed) |
+| **Time to first TX** | 13–146 s (supervised join window) | **~3–4s** (no join needed) |
 | **After standby wake** | ~10ms (if already joined) | ~10ms |
 | **Security** | Session key rotation | Fixed session keys |
 | **Roaming** | Yes | No |
 | **Counter sync** | Automatic | Manual (needs flash persistence) |
 
-**Verdict: Use ABP for turtle trackers.** The 10–80s saved at each surfacing is critical when the animal surfaces briefly.
+**Verdict: Use ABP for turtle trackers.** The 10–143 s saved at each surfacing is critical when the animal surfaces briefly.
 
 > **Note:** ABP requires manual key provisioning on both the device and the network server (TTN/ChirpStack). Session keys are fixed for the device lifetime. Frame counter persistence is handled by the firmware via flash storage.
 
@@ -351,8 +351,13 @@ PARMW ARP16 4           # ARGOS_DEPTH_PILE = 4 (accumulate 4 GPS entries per pac
 ```
 
 > **Note** — `ARGOS_DEPTH_PILE` (ARP16) is also used by the LoRa stack despite the
-> "ARGOS_" prefix. It governs how many of the latest GPS fixes are packed into a
-> LoRa GPS_MULTI v2 packet (max **7** on DR0-DR2 (51 B payload, auto-truncate), **15** on DR3-DR5 — capped by the 4-bit count field in the packet header). See the LoRa Data Rate table below for the exact per-DR breakdown.
+> "ARGOS_" prefix. It sets the in-RAM capacity of the GPS pile and its retrieval
+> slots: `ceil(depth / max_entries)` slots of up to `max_entries` entries, rotated
+> on every GPS TX. The number of positions per GPS frame is
+> `min(15, 1 + floor((8 × payload_limit − 104) / 66))`: **5** on DR0-DR2 (51 B),
+> **13** on DR3 (115 B), **15** on DR4-DR5 (4-bit count field). On the Cyprus image
+> (`LORA_MOTION_EXT`), GPS frames reserve 4 B for the MOTION block: **12** at DR3.
+> See [Multi-GPS Entries per Packet](#multi-gps-entries-per-packet).
 > The legacy DTE param `GNSS_NBLASTFIX_TOSEND` was removed in v4.x — use
 > `ARGOS_DEPTH_PILE` instead. Some GUIs may still display "GNSS_NBLASTFIX_TOSEND"
 > but should internally map to the same DTE key `ARP16`.
@@ -390,9 +395,11 @@ T=15.3s ✅ POSITION GPS ENVOYÉE
 ```
 T=0.0s  Surface → SWS
 T=3.0s  RAK3172 wake → AT+JOIN
-T=13-83s Join procedure (8 attempts × 10s worst case)
-T=83.1s AT+SEND status → ❌ trop tard, tortue a replongé
+T=13-146s Join procedure (fenêtre supervisée, voir le calcul ci-dessous)
+T=146.1s AT+SEND status → ❌ trop tard, tortue a replongé
 ```
+
+> **La fenêtre de join vaut 146 s**, et non 83 : `(8 × 7 s)` d'airtime plus fenêtres RX, `+ (7 × 10 s)` d'intervalle entre tentatives, `+ 20 s` de marge — constante `JOIN_WINDOW_MS`, `ports/nrf52840/core/hardware/lora_rak3172/lora_rak3172.hpp:175-181`. La formule « 8 attempts × 10 s worst case » annoncée ici jusqu'en 2026-09 oubliait le coût de chaque tentative elle-même. Ce chiffre est aussi la durée pendant laquelle la radio reste allumée à chaque dispatch quand la passerelle est absente : c'est lui qui gouverne le budget batterie en mode réseau indisponible.
 
 ### Timing cold-boot ABP (post-DFU / batterie remise)
 
@@ -428,8 +435,10 @@ What follows is the LoRa-specific half.
 
 ### The heartbeat carries a position (MRP08)
 
-While moored, the GNSS cadence is stretched — so the depth pile is empty when
-the TX timer fires, and `LoRaTxService::process_status_burst()` runs. Before
+While moored, the GNSS cadence is stretched. A TX's frame type is chosen when
+it is scheduled, right after the previous TX: if the depth pile then holds no
+eligible entry, the TX runs `LoRaTxService::process_status_burst()` when it
+fires, even if a NO_FIX marker has entered the pile meanwhile. Before
 this change that path could only send a **STATUS-PURE** frame (battery volts,
 no position) on a periodic tracker: the "most recent cached position" branch
 was gated behind `m_status_burst_count > 0`, a counter that only ever advances
@@ -441,7 +450,11 @@ classifier is engaged. The hourly heartbeat then carries the most recent of the
 last GPS fix and the last Fastloc/degraded PVT, as the ordinary **SENSOR**
 packet (`build_sensor_packet`) — **no new frame type, no backend change**. The
 battery field is refreshed at send time, so the frame still reports live volts
-with a cached position.
+with a cached position. That position is held in RAM with its original
+timestamp: the frame repeats a position the tag already transmitted. The cache
+is empty after a reboot, and the heartbeat is then a STATUS. While the GNSS
+keeps failing, moored heartbeats can alternate a GPS frame carrying the NO_FIX
+marker and this SENSOR (or STATUS) frame.
 
 Both `MRP00` and `MRP08` default in a way that leaves existing LoRa turtle
 deployments byte-identical: the branch is unreachable unless moored detection
@@ -496,6 +509,49 @@ the tracker waits for the next scheduled fix (up to `MRP05`) to notice the boat
 left. Calibrate on the water, watching `%MOORED`'s `motion=` counter.
 
 ---
+
+### MOTION debug block (Cyprus build, `LORA_MOTION_EXT`)
+
+Firmware built with `scripts/build_linkitv4_lora_cyprus.sh` appends a 4-byte **MOTION** block to every uplink except CloudLocate: GPS_SINGLE, GPS_MULTI, SENSOR and STATUS. Every other LoRa build is unchanged. It is debug telemetry for tuning moored mode: it reads no sensor and changes no decision.
+
+**Detection.** The block is byte-aligned. The base frame keeps its own zero padding, and the block is always the **last 4 bytes**. A decoder computes the base length from the type (plus `count` for GPS, `mask` and the fastloc flag for SENSOR). The block is present iff `payload_len == ceil(base_bits / 8) + 4` and its first nibble is `0x1`.
+
+| Bits (MSB first) | Field | Encoding |
+|---|---|---|
+| 0-3 | tag | `0x1` = MOTION v1 |
+| 4 | moored | 1 = the classifier is in MOORED |
+| 5 | axl_holdoff | 1 = accelerometer exits suppressed by `MOORED_AXL_HOLDOFF_S` |
+| 6-7 | reserved | 0 |
+| 8-15 | wakeups | accelerometer wake-ups not yet carried by a transmitted frame, saturating at 255 |
+| 16-23 | min_since_wakeup | whole minutes since the last wake-up; 254 = 254 min or more; 255 = no wake-up since boot, or RTC behind the wake-up. The RTC is always set at boot on LinkIt V4, from `LAST_KNOWN_RTC` or the virtual epoch 1: a wake-up stamped before the first GNSS fix of a boot is aged against that clock, and reads too old once the fix steps it to real UTC (254 after the virtual epoch) |
+| 24-31 | min_since_axl_exit | whole minutes since the last accelerometer-driven MOORED → UNDERWAY exit; 254 = 254 min or more; 255 = no exit recorded, or RTC behind the stamp. The stamp lives in `.noinit`: it survives a warm reset (WDT, soft reset), not a power cut |
+
+- **wakeups** counts every wake-up interrupt, including those the classifier ignores (hold-off, burst window, already under way). One physical movement produces several (~6/s on the bench), so the field saturates quickly under way. It is most informative at the mooring.
+- **Which fix came from an accelerometer exit:** with `m = min_since_axl_exit`, the exit happened between `rx − (m + 1) × 60 s − TX latency` and `rx − m × 60 s`. The exit kicks a GNSS session at once, and a fix is timestamped at the start of its session (minute resolution). So a fix whose timestamp falls in that window, give or take a minute, came from the exit; any other fix is on the normal grid.
+- **After a warm reset that brought the RTC back behind the stored exit stamp**, the firmware re-baselines the stamp to the current time, so the hold-off cannot freeze. The frames that follow then show `min_since_axl_exit` counting from that moment, with `axl_holdoff = 1` for `MOORED_AXL_HOLDOFF_S`, although no real exit happened.
+- **Wake-ups can be reported twice, or lost.** Never sum `wakeups` across frames.
+  - LinkCheck image: a frame completed with verdict 1 (no answer) keeps its wake-ups, and the next frame reports them again. If a gateway heard the first frame but its answer was lost, the IHM receives the same wake-ups twice. A frame with verdict −1 (unknown) consumes them, so they are lost if nobody heard it.
+  - Image without LinkCheck: every TX_DONE consumes them, heard or not.
+  - A frame that never reached the air consumes nothing. A frame cancelled mid-transmit whose TX_DONE still lands can repeat some in the next frame.
+- **Sizes with the block:** STATUS 6 B, GPS_SINGLE 17 B, GPS_MULTI ×3 34 B (SF9 airtime 308.2 ms instead of 287.7 ms), SENSOR heartbeat 18 B.
+- **Sizing:** GPS frames are built against the DR limit minus 4 B, so the maximum number of entries is 12 instead of 13 at DR3, and stays 5 at DR0.
+
+```js
+// bytes: full uplink payload; baseLen: ceil(base_bits / 8) of the decoded frame
+function decodeMotion(bytes, baseLen) {
+  if (bytes.length !== baseLen + 4) return null;
+  const b = bytes.slice(baseLen);
+  if ((b[0] >> 4) !== 0x1) return null;
+  const age = (v) => (v === 255 ? null : v); // 254 means ">= 254 min"
+  return {
+    moored: (b[0] & 0x08) !== 0,
+    axlHoldoff: (b[0] & 0x04) !== 0,
+    wakeups: b[1],
+    minSinceWakeup: age(b[2]),
+    minSinceAxlExit: age(b[3]),
+  };
+}
+```
 
 ## LoRa Credential Parameters
 
@@ -1021,14 +1077,15 @@ Le firmware supporte l'envoi de **plusieurs positions GPS** dans un seul paquet 
 
 | DR | Max Payload | GPS entries par paquet |
 |----|-------------|----------------------|
-| DR0-DR2 | 51 bytes | **7 entries** (tronqué auto) |
-| DR3 | 115 bytes | **15 entries** (capé par compteur 4-bit) |
-| DR4-DR5 | 222 bytes | **15 entries** (capé par compteur 4-bit) |
+| DR0-DR2 | 51 bytes | **5 entries** |
+| DR3 | 115 bytes | **13 entries** (12 on the Cyprus image, MOTION block) |
+| DR4-DR5 | 222 bytes | **15 entries** (capped by the 4-bit count field) |
 
-**Format multi-GPS :**
-- 1ère entry : full (86 bits : lat, lon, speed, heading, altitude, numSV)
-- Entries suivantes : delta (50 bits : lat, lon, speed seulement)
-- Overhead header : 22 bits (type 3 + flags 4 + voltage 7 + count 4 + delta_time 4)
+**Multi-GPS format (v2):**
+- 14-bit header + 4-bit count.
+- entry[0] = newest: GPS_FULL, 86 bits (day, hour, min, lat, lon, speed, heading, altitude, numSV).
+- Each older entry: 66 bits (lat 21, lon 22, speed 7, delta_t_min 16 = minutes before the previous entry). No global delta_time field.
+- Size = `ceil((104 + 66 × (N − 1)) / 8)` bytes, +4 on the Cyprus image.
 
 Configurer `DEPTH_PILE >= 4` pour accumuler des positions entre les surfaces.
 
@@ -1103,12 +1160,12 @@ mais c'est **inutile** dans la plupart des cas et consomme de l'airtime.
 
 ### Règles appliquées
 
-#### 1. Skip complet des NO_FIX (cache absent) — `depth_pile.cpp:28-50`
+#### 1. Skip complet des NO_FIX (cache absent) — `depth_pile.cpp:27-47`
 
 Si les deux conditions sont vraies, l'entrée NO_FIX est **jetée directement** :
 
 - `GNSS_FASTLOC_MODE` (GNP45) ≠ OFF (= 1 DEGRADED_PVT ou 2 CLOUDLOCATE)
-- `ARGOS_MODE` (UNP04) == `SURFACING_BURST` (5)
+- the **effective** Argos mode (`ARGOS_MODE`, ARP01, after the LB / out-of-zone / HAULED cascade) == `SURFACING_BURST`
 
 Dans ce cas, `process_status_burst()` dispose d'un chemin fastloc/cloudlocate
 dédié qui produit un paquet bien plus utile (quality metadata hAcc/numSV
@@ -1120,26 +1177,27 @@ TX et gaspiller de l'airtime.
 [INFO] DepthPileManager::notify_peer_event: skip NO_FIX (fastloc GNP45=1 + SURFACING_BURST)
 ```
 
-#### 2. Déduplication des NO_FIX consécutifs — `depth_pile.cpp:176-192`
+#### 2. Déduplication des NO_FIX consécutifs — `depth_pile.cpp:226-259`
 
-Hors du cas 1 (LEGACY, DUTY_CYCLE, ou fastloc=OFF), le NO_FIX sert encore de
-**heartbeat** ("device alive, no sats"). Mais **un seul heartbeat suffit** —
-pas besoin d'accumuler 4-10 NO_FIX identiques.
+Outside case 1, the NO_FIX still serves as a **heartbeat** ("device alive, no
+sats"). A NO_FIX that lands on a NO_FIX at the tail of the pile **replaces** it
+instead of being appended; the replaced marker takes the new date and fresh
+credits. Where this applies depends on the build:
 
-Règle : si le cache est NO_FIX **et** la dernière entrée de la pile est
-aussi NO_FIX, on **remplace** l'ancienne au lieu d'ajouter. Le timestamp est
-rafraîchi mais la taille de la pile ne croît pas.
+- **Standard LoRa build**: only outside the planned modes. In LEGACY, DUTY_CYCLE
+  and PASS_PREDICTION every NO_FIX takes its own slot (v3 grid).
+- **Cyprus image** (`LORA_LINKCHECK=1`, since `e79ebb30`): in every mode.
 
-Cas concrets :
+In every LoRa build, a valid non-FASTLOC fix purges every NO_FIX (and
+CloudLocate / FASTLOC) entry from the pile, delivered or not, before its frame
+is sent.
 
 | Séquence événements GPS | Pile avant | Pile après | Remarque |
 |---|---|---|---|
-| NO_FIX T1 → pile vide | `[]` | `[NO_FIX(T1)]` | append (cas initial) |
-| NO_FIX T2 (encore un) | `[NO_FIX(T1)]` | `[NO_FIX(T2)]` | **replace** (heartbeat refresh) |
-| NO_FIX T3 (puis un 3e) | `[NO_FIX(T2)]` | `[NO_FIX(T3)]` | **replace** (pas d'accumulation) |
-| FIX T4 (fix enfin OK) | `[NO_FIX(T3)]` | `[NO_FIX(T3), FIX(T4)]` | append (nouveau type) |
-| NO_FIX T5 après fix | `[NO_FIX(T3), FIX(T4)]` | `[NO_FIX(T3), FIX(T4), NO_FIX(T5)]` | append (last=FIX) |
-| NO_FIX T6 (4e) | `[..., FIX(T4), NO_FIX(T5)]` | `[..., FIX(T4), NO_FIX(T6)]` | **replace** |
+| NO_FIX T1 | `[]` | `[NO_FIX(T1)]` | append |
+| NO_FIX T2 | `[NO_FIX(T1)]` | `[NO_FIX(T2)]` | **replace** where dedup applies; otherwise append: `[NO_FIX(T1), NO_FIX(T2)]` |
+| FIX T3 | `[..., NO_FIX(T2)]` | `[..., FIX(T3)]` | every marker purged, then the fix is sent |
+| NO_FIX T4 | `[..., FIX(T3)]` | `[..., FIX(T3), NO_FIX(T4)]` | append (last = FIX) |
 
 **Log attendu** (replace) :
 ```
@@ -1152,8 +1210,7 @@ Cas concrets :
 |---|---|---|---|
 | SURFACING_BURST | DEGRADED_PVT ou CLOUDLOCATE | **Jeté** (fastloc fait le boulot) | inchangée |
 | SURFACING_BURST | OFF | Dédup si dernier = NO_FIX | au plus 1 NO_FIX de suite |
-| LEGACY | OFF ou ON | Dédup si dernier = NO_FIX | idem |
-| DUTY_CYCLE | OFF ou ON | Dédup si dernier = NO_FIX | idem |
+| LEGACY / DUTY_CYCLE / PASS_PREDICTION | OFF ou ON | Standard build: appended. Cyprus image: dedup if last = NO_FIX | Standard: one slot per NO_FIX until the next fix purges them. Cyprus: at most 1 NO_FIX in a row |
 
 ### Ce qu'on évite
 
@@ -1164,7 +1221,7 @@ Avant ces règles, un device sans fix pendant 4 surfacings consécutifs :
 
 Après :
 - **Cas fastloc+SURFACING_BURST** : 0 TX GPS Multi inutile, un fastloc packet ~21 B émis à la place
-- **Cas dédup seul** : **1 NO_FIX** dans la pile → paquet GPS Single 14 B → airtime ÷ 2.5, preserve le heartbeat backend
+- **Dedup case**: **1 NO_FIX** in the pile → GPS_SINGLE frame of 13 B (17 B with the MOTION block); the backend keeps its heartbeat
 
 ### FASTLOC ≠ NO_FIX
 
@@ -1298,11 +1355,11 @@ Le firmware émet **5 types de packets** sur le FPort configuré (par défaut `L
 
 | Type ID | Nom | Cas d'usage | Taille typique |
 |---|---|---|---|
-| `0b000` | GPS_SINGLE | Une seule position GPS valide | 104 bits = 13 B |
-| `0b001` | GPS_MULTI | Plusieurs positions accumulées dans le depth pile | 104 + (N-1)×66 bits |
-| `0b010` | SENSOR | GPS + capteurs (pH, pression, AXL, etc.) ou fastloc PVT | variable |
-| `0b011` | STATUS | Heartbeat batterie seule (phase 1 surfacing burst) | 14 bits = 2 B |
-| `0b100` | CLOUDLOCATE | Mesures GNSS brutes pour résolution cloud-side | 16 + blob×8 bits |
+| `0b000` | GPS_SINGLE | One entry: a valid position, or a NO_FIX marker (`valid`=0, sentinels). Can be an old position retrieved from the pile | 104 bits = 13 B (+4 B MOTION on Cyprus) |
+| `0b001` | GPS_MULTI | 2 to 15 pile entries, newest first | `ceil((104 + (N−1)×66) / 8)` B (+4 B) |
+| `0b010` | SENSOR | GPS + sensors (pH, pressure, AXL, etc.), fastloc PVT, or a cached position from the status burst (SURFACING_BURST phase 1, MOORED heartbeat with MRP08) | variable (+4 B) |
+| `0b011` | STATUS | Battery only: a scheduled TX with no eligible pile entry and no position to send (LEGACY / DUTY_CYCLE heartbeat, SURFACING_BURST phase 1 without a cached position) | 14 bits = 2 B (+4 B) |
+| `0b100` | CLOUDLOCATE | Raw GNSS measurements for cloud-side solving | 16 + blob×8 bits [+18-bit capture time], never a MOTION block |
 
 ### Header standard (14 bits — partagé par GPS/SENSOR/STATUS)
 
@@ -1315,8 +1372,11 @@ Le firmware émet **5 types de packets** sur le FPort configuré (par défaut `L
 
 **Flags** (4 bits, MSB-first) :
 - bit 3 : `is_out_of_zone` (1 = device hors zone GPS définie)
-- bit 2 : `is_low_battery` (1 = batterie critique)
-- bit 1 : `valid` (1 = fix GPS valide ; 0 = sentinelles dans les champs lat/lon/etc.)
+- bit 2 : `is_low_battery` — low battery, never critical:
+  - Frames built from the pile (GPS, SENSOR): the low-battery regime, i.e. `LB_EN` on and the level under `LB_THRESHOLD`.
+  - Frames built by the status burst (STATUS, CloudLocate, fastloc or cached-position SENSOR): `battery_monitor->is_battery_low()`, level under `LB_THRESHOLD` whatever `LB_EN`.
+  - A confirmed critical level powers the tag down without transmitting, so no frame reports it.
+- bit 1 : `valid` — 1 = the newest entry (index 0, or the GPS block of a SENSOR) is a valid fix; 0 = sentinels in its lat/lon/etc. fields. Always 0 for STATUS and CloudLocate. Says nothing about the older entries of a GPS_MULTI, which carry their own sentinels.
 - bit 0 : `is_fastloc` (1 = SENSOR packet contient un fastloc PVT, pas un vrai fix)
 
 **Battery** (7 bits) :
@@ -1341,6 +1401,8 @@ CloudLocate insère un champ **format 2 bits** entre type et flags :
 
 Décodeur doit brancher sur `type==0b100` pour lire ces 2 bits avant les flags.
 
+After the blob comes an optional field `flag(1)=1 | seconds_of_day(17)` (`capture_rtc % 86400`, UTC), present only when the capture time is known. A decoder reads it when at least 18 bits remain after the blob. Sizes without / with the time: MEASC12 14 / 17 B, MEAS20 22 / 25 B, MEAS50 52 / 55 B. A CloudLocate frame never carries the MOTION block.
+
 ### GPS_FULL block (86 bits — utilisé dans SENSOR avec GPS, et entry[0] de GPS_SINGLE/MULTI)
 
 ```
@@ -1356,7 +1418,7 @@ Décodeur doit brancher sur `type==0b100` pour lire ces 2 bits avant les flags.
 |---|---|---|---|
 | latitude | 21 (bit 20=signe) | `(encoded & 0xFFFFF) / 10000.0 × (sign ? -1 : 1)` | `0x1FFFFF` |
 | longitude | 22 (bit 21=signe) | `(encoded & 0x1FFFFF) / 10000.0 × (sign ? -1 : 1)` | `0x3FFFFF` |
-| speed | 7 | `km/h = encoded × 2 × 3600 / 1000 = encoded × 7.2` ⚠️ **encoded==127 = soit max soit invalide → utiliser le flag `valid`** | `0x7F` (collision avec max) |
+| speed | 7 | `km/h = encoded × 2` (firmware: `min(127, trunc(gSpeed_mm_s × 3600 / 2 000 000))`, 2 km/h steps, truncated) ⚠️ **encoded == 127 = 254 km/h or more, or an invalid-entry sentinel: decide with the `valid` flag (index 0) or the lat/lon sentinels** | `0x7F` (collision avec max) |
 | heading | 8 | `degrees = encoded × 1.42` (max valide 254, sentinel 255) | `0xFF` |
 | altitude | 8 | `meters = encoded × 40` (max valide 254 = 10160 m, sentinel 255) | `0xFF` |
 | numSV | 4 | direct (0-15) | `0` quand fix invalide |
@@ -1410,7 +1472,7 @@ Les blocs suivent dans l'ordre `gps → fastloc_quality? → als → ph → pres
 | ALS | 17 | luminosité raw uint17 du LTR-303 (table conversion lux côté datasheet) |
 | PH | 14 | `encoded = pH × 1000` → decoder `pH = encoded / 1000` (ex: pH 7.200 = 7200) |
 | PRESSURE | 15 + 14 | pressure(15) + press_temp(14), voir formules détaillées ci-dessous |
-| SEA_TEMP | 14 | `encoded = (°C + 126) × 100` → decoder `°C = encoded/100 − 126` (EZO-RTD, steps 0.01°C, plafond +37.83°C) |
+| SEA_TEMP | 14 | `encoded = (°C + 126) × 100` → decoder `°C = encoded/100 − 126` (EZO-RTD, pas 0.01 °C, **plafond +37.83 °C**). Le constructeur divise par 10 le cache × 1000 — voir formule détaillée |
 | THERMISTOR | 14 | `encoded = (°C + 40) × 100` → decoder `°C = encoded/100 − 40` (RSPB only, steps 0.01°C, **même slot mask que sea_temp**) |
 | AXL | 67 | axl_temp(14) + x_axis(15) + y_axis(15) + z_axis(15) + activity(8) — formules détaillées ci-dessous |
 
@@ -1438,15 +1500,17 @@ range    : −40 à +123.83 °C (couvre LPS28DFW −40 à +85 °C)
 
 **Sea temp (EZO-RTD)** — ⚠️ **l'échelle n'est PAS la même que sur Argos** :
 ```
-LoRa (ce champ, 14 bits) : raw = (°C + 126.0) × 100    decoder : °C = raw/100 − 126
-Argos (21 bits)          : raw = (°C + 126.0) × 1000   decoder : °C = raw/1000 − 126
-
-Pour T = 20 °C : LoRa raw = 14600      Argos raw = 146000
+firmware : raw_14 = (°C + 126) × 100   (build_sensor_packet divise par 10 le
+                                        cache (°C + 126) × 1000)
+decoder  : °C     = raw_14 / 100 − 126
+ex       : 20 °C → raw_14 = 14600      (sur Argos, 21 bits : raw = 146000)
+range    : −126 à +37.83 °C
 ```
-
 Une seule valeur est mise en cache côté firmware, à l'échelle du champ le plus
 large (× 1000, celle d'Argos) ; c'est le constructeur LoRa qui divise par 10
-pour ce champ-ci. Ne pas transposer une formule d'un transport à l'autre.
+pour ce champ-ci, sous `ENABLE_SEA_TEMP_SENSOR`. L'encodage sur le fil est donc
+celui que LoRa a toujours émis, et le champ Argos (21 bits) garde son × 1000 et
+son propre décodage. **Ne pas transposer une formule d'un transport à l'autre.**
 
 Historique, parce qu'il a produit de vraies données fausses :
 ```
@@ -1546,16 +1610,14 @@ Si un capteur activé n'a pas reporté à temps, le firmware met `0xFFFFFFFF` da
 Payload reçu : `6104` (hex) sur 2 bytes = 14 bits utiles (STATUS packet) :
 
 ```
-Bytes:  0x61 0x04
-Bits:   01100001 00000100
-        ┌─┴─┐┌──┴─┐┌─────┴─────┐
-        type flags  voltage
-        011  0000   0000100... (premiers 7 bits)
+Bytes:  0x61     0x04
+Bits:   011 0000 1  000001 00
+        type flags  voltage (last bit of byte 0 + 6 high bits of byte 1) | padding
 ```
 
 - type = `011` = STATUS
 - flags = `0000` (pas d'info hors zone, pas low battery, pas valid, pas fastloc)
-- voltage = `0000100` = 4 → **2700 + 4×20 = 2780 mV**
+- voltage = `1000001` = 65 → **2700 + 65×20 = 4000 mV**
 
 ### Limites de payload par DR
 

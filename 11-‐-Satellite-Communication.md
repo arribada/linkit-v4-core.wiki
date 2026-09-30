@@ -27,8 +27,8 @@ LinKit v4 supports three Argos transmitter variants, selected at build time and 
 | Variant | Module | Bus | Protocol | CMake flag | Build script |
 |---|---|---|---|---|---|
 | **KIM2** | CLS KIM2 | UART | Legacy Argos (CLS) | (default, no flag) | `./scripts/build_linkitv4_kim.sh` |
-| **SMD SPI** | Arribada SMD (STM32WL co-MCU) | SPI 125 kHz, Mode 0 | A+ Binary (64-byte full-duplex frames) | `-DARGOS_SMD=ON` | `./scripts/build_linkitv4_smd.sh` |
-| **SMD UART** | Same Arribada SMD module | Async UART | A+ Text AT commands (`AT+CMD=…\r\n`) | `-DARGOS_SMD=ON -DSMD_UART=ON` | `./scripts/build_linkitv4_smd.sh` with `SMD_UART=ON` |
+| **SMD SPI** | Arribada SMD (STM32WL co-MCU) | SPI 2 MHz, Mode 0 (nRF SPIM2) | A+ Binary (64-byte full-duplex frames) | `-DARGOS_SMD=ON` | `./scripts/build_linkitv4_smd.sh` |
+| **SMD UART** | Same Arribada SMD module | Async UART 9600 8N1 (nRF UARTE1). Not validated on hardware in the current release: the build uses the KIM2 RX/TX orientation, which is swapped for the SMD on LinkIt V4 | A+ Text AT commands (`AT+CMD=…\r\n`, queries `AT+CMD=?`) | `-DARGOS_SMD=ON -DSMD_UART=ON` | Manual CMake (`build_linkitv4_smd.sh` does not forward `SMD_UART`) |
 
 Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd.hpp`), so the rest of the firmware is transport-agnostic. CI matrix exposes the variants as `KIM` / `SMD_SPI` / `SMD_UART`.
 
@@ -45,15 +45,16 @@ Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nr
 ## A.2 SMD SPI specifics
 
 - **Module**: Arribada SMD (STM32WL co-MCU)
+- **Pins (LinkIt V4)**: nRF SPIM2 on P0.08 (SCK), P0.06 (MOSI), P0.07 (MISO), **chip-select on P0.09** — i.e. `GPIO_EXT_GPIO3/1/2/4`. P0.09 is also the camera rail enable (`CAM_PWR_EN`), so **an SMD SPI build cannot carry the camera** (`CAM_ENABLE`): the driver in `smd_sat_cmd_spi.cpp` owns that pin. Use KIM2 or SMD UART for a camera tag.
 - **Transport**: SPI 125 kHz, full-duplex 64-byte frames (binary protocol A+)
 - **Security**: A+ KMAC authentication with 128-bit AES seckey (`IDP13 ARGOS_SECKEY`)
-- **Modulation switching**: `smd_sat.cpp::switch_modulation()` — `set_radio_conf` SPI cmd + `save_radio_conf` flash + `load_kmac_profil`
+- **Modulation switching**: `smd_sat.cpp::switch_modulation()` — `set_radio_conf` (the SMD writes the RCONF to flash immediately) + `save_radio_conf` (no-op on the SMD, kept for KIM compatibility) + `load_kmac_profil(1)` to reload the MAC; deferred to the next power-on if the SMD is off
 - **Persisted state in SMD flash**: KMAC profile, RCONF, TX modulation — **not reloaded** at boot unless credentials or RCONF have changed (saves ~500 ms per boot)
 - **First-TX path** (warm, FAST timings): ~155 ms; **cold path** (full re-init, ANO stale): ~600–900 ms; SAFE timings: ~310 ms warm / ~1.4 s cold (see Part D)
 - **FAST/SAFE autofallback**: persisted via `SMP00 SMD_DEGRADED_MODE` (see Part D)
 - **Cold-reboot STM32WL on every soft reset**: `SAT_PWR_EN` LOW, ~500 ms VDD-cap discharge, then re-enable. Eliminates the "INVALID_CMD cascade after soft reset" pattern (commit `6018ace9`). Cold-reboot gotcha is now invisible at runtime — still applies to flashing during development.
-- **TCXO warmup** (`ARP35`, written every boot, RAM-only register): automatically set to 0 on the first TX after surfacing (priority #3)
-- **VPA gating**: PA rail (`SMD_VPA_PIN`) released only at TX-pending — power-saving + PA-protection
+- **TCXO warmup** (`ARP35`, written every boot, RAM-only register): set to 0 for the first TX of each SMD power-on when the nRF die is at or above 5 °C, and for the first TX after a dive event; restored for the following TX (priority #3)
+- **VPA gating**: PA rail (`SMD_VPA_PIN`, RSPB only: the LinkIt V4 BSP has no VPA control pin) driven LOW while off/idle and released to high-Z only at TX-pending — power-saving + PA-protection
 
 ## A.3 SMD UART specifics
 
@@ -61,8 +62,9 @@ Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nr
 - **Transport**: text-based AT commands (`AT+CMD=<params>\r\n`)
 - **CMake**: `ARGOS_SMD=ON` + `SMD_UART=ON` — compile defines `SMD_UART=1` instead of `SMD_SPI=1`
 - **Cmd layer**: [`smd_sat_cmd_at.hpp`](../../ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd_at.hpp) instead of `smd_sat_cmd_spi.cpp`
-- **Same A+ KMAC semantics** as SMD SPI; same FAST/SAFE autofallback infrastructure (different timing constants relevant to UART line-discipline rather than SPI polling)
+- **Same A+ KMAC semantics** as SMD SPI; same FAST/SAFE autofallback infrastructure (the driver-level FAST/SAFE delays in `smd_sat.cpp` are shared; the SPI-level delays such as inter-frame, retry and the 150 ms READ_SPIMAC_STATE delay do not apply, the AT layer uses its own per-command timeouts)
 - **Used on RSPB** (build script `build_rspb.sh`) and as an alternate LinkIt V4 build variant
+- **Leaves SPIM2 and P0.09 untouched**: `SmdSatCmdAt` is instantiated instead of `SmdSatCmdSpi`, and nothing else references `SPI_SATELLITE`. It is therefore the only SMD transport compatible with the camera option (`CAM_PWR_EN` on P0.09)
 - **The cmd_delay / cmd cascade / opcode whitelist machinery is SPI-specific** — UART variant has different ones, less prone to the SPI cascade failure mode
 
 ## A.4 Cross-variant shared parameters
@@ -158,7 +160,7 @@ flowchart TD
 | Parameter | DTE Key | Default | Description |
 |---|---|---|---|
 | ARGOS_MODE | ARP01 | 2 | Mode selector (0-5) |
-| ARGOS_TCXO_WARMUP_TIME | ARP35 | 5 | Crystal warmup before TX (seconds). Skipped on 1st TX after surfacing in SURFACING_BURST. |
+| ARGOS_TCXO_WARMUP_TIME | ARP35 | 5 | Crystal warmup before TX (seconds). SMD: forced to 0 on the 1st TX of each SMD power-on (die at or above 5 °C) and on the 1st TX after a dive event. |
 | ARGOS_TX_JITTER_EN | ARP31 | true | Random ±5 s jitter to avoid satellite collisions |
 | ARGOS_RX_EN | ARP32 | true | Kineis AOP downlink reception — **implemented since 2026-08**. Runs only in `PASS_PREDICTION`, never during certification, **never on low battery**. `PASPW` upload still works. |
 | ARGOS_RX_MAX_WINDOW | ARP33 | 900 | RX window duration (s) — inert, see ARP32 |
@@ -762,7 +764,7 @@ Cold-path (full re-init, ANO stale): ~600-1400 ms — see [Part D § Cold-path b
 
 | TX | TCXO warmup | Reason |
 |---|---|---|
-| First TX after surfacing | **Skipped (0 s)** | Fastest first satellite contact. PA boot (160 ms) includes 50 ms TCXO stabilization. |
+| First TX of each SMD power-on (nRF die at or above 5 °C), and first TX after a dive event | **Skipped (0 s)** | Fastest first satellite contact. First TX poll after 150 ms (FAST) / 200 ms (SAFE). Below 5 °C the configured warm-up is kept on power-on (the dive-event path forces 0 regardless of temperature). |
 | All subsequent TX | **Config value (ARP35)** | Full warmup for optimal RF quality |
 
 ---
@@ -782,10 +784,10 @@ On `ARGOS_SMD=1` boards (LinkIt V4 SMD, RSPB), the SMD module's timing constants
 | `SMDSAT_SPI_BOOT_DELAY` | 30 ms | 100 ms | STM32WL SPI ready wait |
 | `SMDSAT_DELAY_LOAD_KMAC` | 50 ms | 150 ms | MAC poll retry interval |
 | `smdsat_first_tx_base_delay` | 150 ms | 200 ms | TCXO settle before 1st TX |
-| `SMDSAT_DELAY_STATE_TICK` | 15 ms | 30 ms | Scheduler reschedule between state ticks |
-| `SMDSAT_DELAY_CMD_MS` | 30 ms | 60 ms | Pre-SPI-cmd pacing |
-| `smdsat_spi_retry_delay` | 30 ms | 100 ms | After failed SPI cmd |
-| `SPI_INTER_TX_DELAY` | 10 ms | 15 ms | (bumped FAST 5 → 10 ms in `b8a462c2`) |
+| `SMDSAT_DELAY_STATE_TICK` | 15 ms | 15 ms | Scheduler reschedule between state ticks (single constant, no SAFE variant) |
+| `SMDSAT_DELAY_CMD_MS` | 30 ms | 30 ms | Pre-SPI-cmd pacing (single constant, no SAFE variant) |
+| `smdsat_spi_retry_delay` | 50 ms | 50 ms | After failed SPI cmd |
+| `SPI_INTER_TX_DELAY` | 15 ms | 15 ms | FAST raised to equal SAFE after the 2026-05 field tests |
 | `READ_SPIMAC_STATE cmd_delay` | 150 ms | 150 ms | Bumped 30 → 100 → 150 ms (`b8a462c2`, `6018ace9`) for STM async processing margin |
 
 ## D.2 Cumulative gain (FAST vs SAFE)
@@ -802,7 +804,7 @@ On `ARGOS_SMD=1` boards (LinkIt V4 SMD, RSPB), the SMD module's timing constants
 T+0         Surface event
 T+5 ms      ArgosTxService::notify_peer_event → schedule_at(now)
 T+50 ms     SmdSat::send() → power_on() → state_starting
-T+150 ms    state_powering_on (FAST + 500 ms VDD discharge from cold-reboot path)
+T+150 ms    state_powering_on (50 ms VDD discharge FAST, 100 ms SAFE, skipped if the SMD was off for 5 s or more; the 500 ms cold-reboot discharge already ran in main.cpp at boot)
 T+650 ms    state_idle_pending (SPI boot 30 ms, KMAC reload needed)
 T+850 ms    state_load_kmac complete
 T+1.0 s     state_transmit_pending (TCXO warmup default 5 s — typically pre-warmed to 0 on warm packets, here cold)
@@ -875,9 +877,9 @@ When battery drops below `LB_THRESHOLD` (%), the device switches to a parallel s
 | Normal param | LB equivalent | DTE Key | Description |
 |---|---|---|---|
 | ARGOS_MODE | LB_ARGOS_MODE | LBP04 | Mode in low battery |
-| TR_NOM | LB_ARGOS_TX_REPETITION | LBP06 | TX interval in LB |
-| GNSS_EN | LB_GNSS_EN | LBP05 | GPS in LB |
-| DUTY_CYCLE | LB_ARGOS_DUTY_CYCLE | LBP07 | Duty cycle mask in LB |
+| TR_NOM | LB_ARGOS_TX_REPETITION | **ARP06** (fw name `TR_LB`) | TX interval in LB, 30..1200 s |
+| GNSS_EN | LB_GNSS_EN | LBP06 | GPS in LB |
+| DUTY_CYCLE | LB_ARGOS_DUTY_CYCLE | LBP05 | Duty cycle mask in LB |
 | ARGOS_DEPTH_PILE | LB_ARGOS_DEPTH_PILE | LBP08 | Depth pile in LB |
 | GNSS_ACQ_TIMEOUT | LB_GNSS_ACQ_TIMEOUT | LBP09 | GPS timeout in LB |
 | NTRY_PER_MESSAGE | LB_NTRY_PER_MESSAGE | LBP11 | Retries in LB |

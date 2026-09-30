@@ -73,6 +73,7 @@ See [Board Variants](05-‐-Boards.md) for hardware specs, parameters, and per-b
 | 12 | **[LoRa Communication](12-‐-LoRa-Communication.md)** — RAK3172, ABP vs OTAA, EU868/DCS, DR trade-offs, ChirpStack/TTN, LoRa packet formats, differences vs Satellite |
 | 13 | **[Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md)** — SWS algorithm + cooldown + HAULED-mode |
 | 14 | [RSPB Mortality Tracker](14-‐-RSPB-Mortality-Tracker.md) — TPL5111 duty cycling, battery modes, mortality detection |
+| 15 | [Cyprus Boat Tracker](15-‐-Cyprus-Boat-Tracker.md) — LoRa boat build: LinkCheck store-and-forward, MOTION block, BMA400 recovery, device-side config |
 
 > **Time-based defenses & sealed-deploy debug** — the page-18 content was distributed in 2026-05 across its primary owners: **RTC strategy** lives in [10 — GPS Guide § Part E](10-‐-GPS-Guide.md#part-e--rtc-strategy); **cooldown gates** in [13 — Underwater § Part D](13-‐-Underwater-and-Behavioral-Modes.md#part-d--surface-cycle-cooldown); **rolling rate limiter + spacing-guard** in [11 — Satellite Communication § E.4–E.5](11-‐-Satellite-Communication.md#e4-rolling-rate-limiter--applies-to-all-tx-rlp01rlp03); **boot-fail counter, exception barriers, POF, defense-layers summary, WDT** in [07 — Architecture § Sealed-device hardening](07-‐-Architecture.md#sealed-device-hardening).
 

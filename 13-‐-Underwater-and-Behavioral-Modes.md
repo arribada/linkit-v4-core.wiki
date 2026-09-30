@@ -471,7 +471,8 @@ Added across commits `dea5d734`, `86817d09`. Three audit-driven fixes:
 
 ## D.6 Per-service behavior during cooldown
 
-- **ArgosTx / LoRaTx / GPS / ArgosRx / CAM** — suspended (the 3 schedulable services that check `is_in_cooldown(now)` at top of `service_next_schedule_in_ms` + the others gated by it)
+- **ArgosTx / LoRaTx / GPS / ArgosRx** — suspended (the 3 schedulable services that check `is_in_cooldown(now)` at top of `service_next_schedule_in_ms` + the others gated by it)
+- **CAM** — NOT gated: usable underwater, so `notify_underwater_state()` returns before the cooldown check, and its own scheduler never looks at `is_in_cooldown()`. The camera keeps its ON/OFF cycle through a cooldown (deliberate: a capture is not a surfacing cost).
 - **SWSAnalog / UWDetector** — paused on first surface during cooldown (via `GPSService::enter_cooldown_sleep`); wake-timer resumes them at expiry, re-emits surface state for clean re-arm
 - **AXL / Pressure / Thermistor / PH / SeaTemp / ALS / Mortality (RSPB) / BatteryMonitor** — continue sampling (intentional — feed the depth pile for the next burst)
 
