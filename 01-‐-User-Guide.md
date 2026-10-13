@@ -72,9 +72,31 @@ The tracker uses a **reed switch** activated by a magnet. All actions require a 
 2. Hold for **6 seconds** — LED blinks **red rapidly** (power off confirmation)
 3. Release the magnet
 4. Re-engage **within 2 seconds** to confirm
-5. Tracker powers down
+5. **Take the magnet away** — the LED blinks **magenta slowly** until you do
+6. Tracker powers down
 
 > **Timeout:** If you don't re-engage within 2 seconds, the action is cancelled and the tracker returns to its previous state.
+
+> **Step 5 is not optional.** The confirmation in step 4 leaves the magnet on the
+> case, and the same magnet satisfies the 3-second power-**on** hold about 9.5 s
+> later: the tracker used to come straight back up and go into the storage box
+> running a full GNSS schedule, looking switched off. It now waits (up to 60 s,
+> slow magenta blink) for the magnet to leave before entering storage. If the reed
+> is stuck active past that timeout it falls back to the old behaviour, so a unit
+> with a failed switch is still recoverable.
+
+## Waking a Stored Tracker
+
+Hold the magnet for **3 seconds**. Storage is a true System OFF (~8-20 µA) woken
+by the reed switch, and every wake has to earn its boot: a brief magnetic
+transient — a stray magnet in a transport case, another tracker's magnet — wakes
+the chip, fails the 3-second hold, and is put straight back to sleep within
+milliseconds. Nothing is logged and no LED fires, so a rejected wake and an
+undisturbed tracker look identical from outside.
+
+> Plugging USB into a stored tracker does **not** bring it up: the wake is
+> unqualified like any other and it returns to System OFF. Wake it with the magnet
+> first, then connect.
 
 ## Timing Reference
 
@@ -112,6 +134,7 @@ The RGB LED provides visual feedback on the tracker state:
 | Flash (100 ms) | Green | Surface detected (underwater → surface transition) |
 | Flash (100 ms) | Blue | Dive detected (surface → underwater transition) |
 | Solid | Magenta | Argos satellite transmission in progress (also fires during `SATDP` cert/calibration regardless of `LED_MODE`) |
+| Slow-blink (150 ms on / 850 ms off) | Magenta | **Power-off held up — take the magnet away.** Emitted by `storage_off_check()` before entering storage, with every rail but the MCU's already cut. Cannot be confused with the row above: that one is solid and only occurs in Operational |
 | Solid | Yellow | Battery critical |
 | Alternating | Blue/White | OTA firmware upload in progress (BLE transfer) |
 | Solid (1.5s) | Green | OTA upload CRC verified — resetting to apply |

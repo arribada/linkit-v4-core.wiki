@@ -353,6 +353,7 @@ uplink stays untested; entering ConfigurationState needs a magnet gesture; and
 ./scripts/build_linkitv4_lora_cyprus.sh --bench      # LoRa, Cyprus boat pinning
 ./scripts/build_linkitv4_kim.sh         --bench      # Argos KIM
 ./scripts/build_rspb.sh                 --bench      # RSPB (see the RSPB note below)
+./scripts/build_linkitv4_kim.sh         --bench-storage   # + a REAL powerdown()
 ```
 
 `--bench` implies `--debug`: the console shares the USB-CDC link that a release
@@ -361,6 +362,37 @@ build never brings up. Verify it landed with:
 ```bash
 grep BENCH_TEST ports/nrf52840/build/<DIR>/CMakeCache.txt   # expect BOOL=ON
 ```
+
+## `BENCH_TEST` suppresses `powerdown()` — and what to do about it
+
+`BENCH_TEST` is not neutral. `PMU::powerdown()` **returns immediately** under it
+(logging `powerdown SUPPRESSED`), deliberately: every power-off path cuts VDD and
+the host loses USB, UART and SWD, and on RSPB the TPL5111 latch drops power the
+moment the MCU stops holding it, so even a "simulated wake" soft reset loses the
+board. Keeping the MCU alive keeps the board reachable for a long validation run.
+
+The cost is that **any storage or power-off measurement taken on a plain `--bench`
+build measures a board that never slept**, and nothing in the output says so. The
+figure looks like a result.
+
+`--bench-storage` (`BENCH_ALLOW_POWERDOWN=ON`) keeps the `%` console but lets
+`powerdown()` run for real. The USB link dropping is the behaviour under test, not
+a failure. Use `%STORE` to trigger an entry with no magnet.
+
+Two traps that invalidate a run on either build:
+
+- **POR after every SWD flash.** The DIF (debug interface) bit stays latched until
+  a power-on or pin reset; the soft reset inside `powerdown()` does not clear it,
+  and `SYSTEMOFF` can be refused while it is set. Disconnect the battery for 5 s
+  after `nrfjprog --program`, then start the sequence.
+- **No watchdog.** `--bench-storage` implies `--debug`, so `DEBUG_NO_WATCHDOG` is
+  set. If `SYSTEMOFF` is refused, the `for(;;) __WFI()` failsafe is infinite — only
+  a probe reset or a power cut gets out. A release build's 15-minute watchdog would
+  break that loop.
+
+`PROTOCOLE_TESTS_STOCKAGE.md` in the firmware repo carries the full PPK2 sequence
+and the expected current signatures (storage 8-20 µA, System ON idle in the
+hundreds of µA, GNSS session 25-35 mA).
 
 ## Commands
 
@@ -393,6 +425,10 @@ Connect to the CDC port with any serial terminal and send one command per line.
 | `%SCHEDQ` | `imm=<n>/<cap>(hw=<n>) deferred=<n>/<cap>(hw=<n>)` — scheduler queue occupancy and peaks |
 | `%I2C` / `%I2C EXT` | Scan the onboard (or external) I2C bus, `found=<n> addrs=<hex list>`. Takes ~30 s |
 | `%ARGOSCFG` | The **effective** Argos config after the LB / out-of-zone / HAULED cascade: `mode`, `sensor_tx` mask, `depth`, `ntry`, `tr_nom`, `duty`, `lb`, `prepass` |
+| `%RST` | `cause=<S> RESETREAS=<hex> GPREGRET=<hex>` — the decoded reset cause **and** the two raw registers behind it, captured at boot before `initialise()` clears them |
+| `%REED` | `pin=<0/1> engaged=<0/1>` — live reed state, to separate "the magnet is not seen" from "the magnet is seen but the gate does not arm" |
+| `%SENSE` | Lists **every** pin left with a SENSE field armed, i.e. every System OFF wake source. Only the reed should appear; anything else is a spurious-wake vector |
+| `%STORE` | Drive a real storage entry with no magnet. Needs `--bench-storage`; replies `ERR rebuild with -DBENCH_ALLOW_POWERDOWN=ON` otherwise |
 
 ### `%FLASH` and `%LB` — why they exist
 
