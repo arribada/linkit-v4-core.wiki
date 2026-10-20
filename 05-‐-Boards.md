@@ -431,9 +431,63 @@ The RSPB board has specific power rail behavior:
 ## Pseudo-RTC
 
 The RSPB implements a pseudo-RTC since it may lack a battery-backed RTC:
-- At each boot, `LAST_KNOWN_RTC` (`PWP06`) is advanced by `WAKEUP_PERIOD`
+- At each boot, `LAST_KNOWN_RTC` (`PWP06`) is advanced by one TPL5111 period: the period
+  measured on this board (`PWP08`) once GNSS fixes have learnt it, `WAKEUP_PERIOD` (`PWP04`) until then
 - This gives an approximate time immediately, before a GNSS fix corrects it
 - The value is persisted to flash
+- Every GNSS fix resets the clock to GNSS time, whatever the chain said
+
+**What `PWP06` holds on RSPB (since 2026-10): the instant the previous run BOOTED**, not the
+instant it powered down. The TPL5111 period runs from one DRV rising edge to the next — `DONE`
+only shortens the high time (TI SNAS659B, timer mode) — so `boot + WAKEUP_PERIOD` is the next
+wake. Persisting the power-down time pushed the clock ahead by the length of every working run
+(GNSS + transmissions: minutes per cycle).
+
+**The period depends on the fitted resistor.** The TPL5111 reads REXT (DELAY/M_DRV pin) once,
+when it powers up, and derives the interval from a quadratic law (SNAS659B §7.5.3: 1 h ≈ 124.9 kΩ,
+e.g. 221 k // 287 k). `WAKEUP_PERIOD` is the period the resistor was **chosen** for and MUST match
+it. What the resistor actually gives differs (SNAS659B §6.5, at 1 h):
+
+| Source | Error | Nature |
+|---|---|---|
+| Resistor tolerance (1 %, quadratic law) | ≈ ±2.3 % | fixed per board |
+| Setting accuracy (REXT excluded) | ±0.6 % | fixed per board |
+| Oscillator at 25 °C / over life | ±0.5 % / ±0.24 % | fixed (slow) |
+| Temperature | ±100 ppm/°C typ, ±400 max | varies |
+| Supply | ±0.4 %/V (Li-ion 4.2→3.0 V ≈ 0.5 %) | varies slowly |
+
+Worst case ≈ 5 % per hop with the nominal period — about 3 min per hour.
+
+**Learning the board's real period (`PWP08`).** Most of that error is a fixed bias, and a GNSS
+fix gives the true time. At the first fix of a run the firmware divides the chain's error by the
+number of hops since the previous anchor: that is the gap between the period the chain used and
+the real one. The result, in ms, is kept in `WAKEUP_PERIOD_MEASURED_MS` (`PWP08`) — first
+measurement taken as is, later ones averaged (¾ old + ¼ new) to follow temperature and supply,
+restarted on a jump > 3 %. A measurement more than 10 % from `WAKEUP_PERIOD` is not a resistor
+tolerance and is never learnt (wrong `WAKEUP_PERIOD`: see the warning below). Writing a
+**different** `WAKEUP_PERIOD` resets `PWP08` to 0 (new resistor); rewriting the same value — a full
+configuration upload — keeps it. Two fixes are enough on a board with one fix every two hops.
+
+**Uncertainty.** The error adds up over every hop, so the firmware bounds the pseudo-RTC by the time
+elapsed since the last **trusted** setting — a GNSS fix or `$RTCW` — persisted in
+`LAST_TIME_SYNC` (`PWP07`): `±(10 s + 5 % × elapsed)` with the nominal period,
+`±(10 s + 2 % × elapsed)` once `PWP08` is learnt. With no anchor (never synchronised, a
+configuration older than `PWP07`, or a wake outside the TPL — magnet, watchdog, OTA — which
+clears `PWP07`) the time is declared unbounded and is not given to the GNSS receiver as aiding.
+At each first fix the real error is measured; if it exceeds the announced bound, the log says
+`pseudo-RTC was off by … beyond its announced … (period measured … ms, WAKEUP_PERIOD … s)` — the
+usual cause is a `WAKEUP_PERIOD` that does not match the fitted resistor.
+
+**Effect on CloudLocate.** The receiver needs no clock for CloudLocate; the cloud needs the
+**instant of capture**, and the two formats carry it differently:
+- **MEAS20 (LDA2)** carries an age (capture → packet, 10 bits): the ground computes
+  `t = Argos reception − age`. The pseudo-RTC error cancels out — **immune**, the format to use on
+  RSPB. One edge case: if a fix corrects the clock between the capture and the packet build, the
+  age is off by that correction (a backwards correction is caught and the frame goes undated).
+- **MEASC12 (LDK)** carries the absolute seconds-of-day of the RTC: it inherits the pseudo-RTC
+  error as is. The resolution tolerance is not documented by u-blox (order of tens of seconds);
+  ±190 s after one hop at nominal period, ±82 s once calibrated, and growing with every hop
+  without a fix. **Do not use MEASC12 on a TPL5111 board.**
 
 > **All boards** now persist `LAST_KNOWN_RTC` after GNSS sessions and powerdown.
 > On LinkIt V4, the value is restored directly at boot (no period added) to enable
@@ -452,7 +506,9 @@ The RSPB implements a pseudo-RTC since it may lack a battery-backed RTC:
 | BOOT_COUNTER_MODULO | PWP03 | 2 | Run every Nth boot |
 | WAKEUP_PERIOD | PWP04 | 3600 | TPL5111 wakeup interval in seconds — writable via PWP04; compiled default set by `build_rspb.sh` (`WAKEUP_PERIOD`); MUST match the fitted TPL5111 resistor |
 | SHUTDOWN_NTIME_SAT | PWP05 | 0 | Number of Argos TX before auto-shutdown (0 = disabled) |
-| LAST_KNOWN_RTC | PWP06 | 0 | Persisted RTC for pseudo-RTC chain (read-only) |
+| LAST_KNOWN_RTC | PWP06 | 0 | Persisted RTC for pseudo-RTC chain (read-only) — on RSPB, the boot instant of the last run |
+| LAST_TIME_SYNC | PWP07 | 0 | Epoch of the last trusted time setting, GNSS fix or `$RTCW` (read-only) — bounds the pseudo-RTC |
+| WAKEUP_PERIOD_MEASURED_MS | PWP08 | 0 | TPL5111 period this board's resistor really gives, in ms, learnt from GNSS fixes (read-only); 0 = not yet |
 
 ## SMD Credentials
 

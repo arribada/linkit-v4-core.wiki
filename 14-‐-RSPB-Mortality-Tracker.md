@@ -278,8 +278,10 @@ drift but remain usable for pass prediction and timestamping.
 
 | Parameter | DTE Key | Description |
 |-----------|---------|-------------|
-| LAST_KNOWN_RTC | PWP06 | Flash-persisted Unix timestamp. Updated on GNSS fix, PMU powerdown, and RTCW. Available on **all boards**. |
-| WAKEUP_PERIOD | PWP04 | TPL5111 period in seconds (~3600s, `build_rspb.sh` default). Added to LAST_KNOWN_RTC at boot. **RSPB only.** |
+| LAST_KNOWN_RTC | PWP06 | Flash-persisted Unix timestamp. Updated on GNSS fix, PMU powerdown, and RTCW. Available on **all boards**. On RSPB: the instant the last run booted. |
+| LAST_TIME_SYNC | PWP07 | Epoch of the last GNSS fix or RTCW. Bounds the pseudo-RTC uncertainty (`±(10 s + 5 % × elapsed)`, 2 % once PWP08 is learnt). Available on **all boards**. |
+| WAKEUP_PERIOD_MEASURED_MS | PWP08 | TPL5111 period this board's resistor really gives (ms), learnt from GNSS fixes; replaces WAKEUP_PERIOD in the chain once known. **RSPB only.** |
+| WAKEUP_PERIOD | PWP04 | TPL5111 period in seconds (~3600s, `build_rspb.sh` default) — the period the fitted resistor was chosen for. Added to LAST_KNOWN_RTC at boot until PWP08 is learnt. **RSPB only.** |
 | RTC_CURRENT_TIME | SYT01 | Live RTC value readable via STATR. |
 
 > **Note:** `LAST_KNOWN_RTC` is now persisted on **all board variants** (not just RSPB).
