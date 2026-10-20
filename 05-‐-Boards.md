@@ -474,6 +474,9 @@ elapsed since the last **trusted** setting — a GNSS fix or `$RTCW` — persist
 `±(10 s + 2 % × elapsed)` once `PWP08` is learnt. With no anchor (never synchronised, a
 configuration older than `PWP07`, or a wake outside the TPL — magnet, watchdog, OTA — which
 clears `PWP07`) the time is declared unbounded and is not given to the GNSS receiver as aiding.
+**Only a run that started on a TPL edge can set the anchor**: in a run started by anything else
+the next TPL wake is not one period after its boot, so a fix or a `$RTCW` there sets the clock
+but leaves `PWP07` at 0.
 At each first fix the real error is measured; if it exceeds the announced bound, the log says
 `pseudo-RTC was off by … beyond its announced … (period measured … ms, WAKEUP_PERIOD … s)` — the
 usual cause is a `WAKEUP_PERIOD` that does not match the fitted resistor.
