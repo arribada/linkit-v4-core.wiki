@@ -335,7 +335,8 @@ nrfjprog -f nrf52 --program <merged_hex_file> --sectorerase
 nrfjprog -f nrf52 --reset
 ```
 
-`--recover` performs a full erase including UICR and flash protection bits.
+`--recover` erases the nRF internal flash, including UICR and the protection bits. It does not
+touch the external IS25 flash: the configuration store (`config.dat`) and the logs survive it.
 
 ## DFU Not Working
 
