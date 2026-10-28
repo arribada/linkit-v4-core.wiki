@@ -1028,6 +1028,8 @@ All packets use a **3-bit type header** as the first field (MSB). The receiver u
 | 5 | `101` | [RSPB Short](#f10--rspb-short-packet-bird-tracker-compact) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
 | 6 | `110` | [RSPB Doppler](#f11--rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
 | 7 | `111` | [CloudLocate](#f8--cloudlocate-packet-raw-gnss-measurements) | LDK/LDA2 | 128/192 | Raw GNSS measurement blob for cloud positioning (`GNP45=2`) |
+| 1 | `001` | [Woodbuoy, temperature](#f16--woodbuoy-sensor-packet-cls) | LDK | 128 | CLS woodbuoy (`WOODBUOY_SENSOR_MSG`): same header as Sensor, told apart by its size (16 B, not 24 B) |
+| 5 | `101` | [Woodbuoy, temperature + barometer](#f16--woodbuoy-sensor-packet-cls) | LDK | 128 | CLS woodbuoy: **same header and size as RSPB Short** — only the beacon's product tells them apart |
 
 **Modulation sizes**: VLDA4 = 24 bits (3 bytes), LDK = 128 bits (16 bytes), LDA2 = 192 bits (24 bytes).
 
@@ -1699,6 +1701,40 @@ else:
 | Activity (RSPB Doppler) | 7 | `activity / 2` | `raw * 2` | 0-254 |
 
 ---
+
+## F.16 Woodbuoy Sensor Packet (CLS)
+
+**128 bits / 16 bytes, no CRC, no sensor mask.** Built instead of the
+[generic sensor packet](#f5--sensor-packet-gnss--sensors) on `WOODBUOY_SENSOR_MSG` builds
+(`scripts/build_woodbuoy.sh`, CLS's KIM2 buoy: buzzer, alkaline cells, sea temperature,
+barometer, no saltwater switch). Merged from CLS's `dev/cls_102026` on 2026-10-28.
+
+| Bit Offset | Width | Field | Encoding |
+|---|---|---|---|
+| 0 | 3 | Header | `0b001` temperature only, `0b101` temperature + barometer |
+| 3 | 5 | Day | as in the sensor packet |
+| 8 | 5 | Hour | |
+| 13 | 6 | Minute | |
+| 19 | 21 | Latitude | as in the sensor packet (all ones without a fix) |
+| 40 | 22 | Longitude | |
+| 62 | 7 | Speed | |
+| 69 | 1 | Out-of-zone | |
+| 70 | 7 | Battery voltage | |
+| 77 | 1 | Low battery | |
+| 78 | 21 | Sea temperature | `(°C + 126) × 1000`, decoder `raw/1000 − 126`; `0x1FFFFF` = no reading |
+| 99 | 15 | Barometer | `(hPa − 800) × 100`, decoder `raw/100 + 800`. In `0b101` frames only (0 in a `0b001` frame). Clamped since 2026-10-28: 0 = at or below 800 hPa (a dead or unpowered sensor reads there), 32767 = at or above 1127.67 hPa. The PTB110 range is 800–1060 hPa, i.e. 0–26000 |
+| 114 | 14 | — | zero |
+
+**⚠️ Header collisions.** The eight 3-bit headers were all taken already:
+- `0b001` in 16 B is told apart from the generic sensor packet (`0b001`, 24 B) by its size.
+- `0b101` in 16 B has the **same header and the same size as the
+  [RSPB Short packet](#f10--rspb-short-packet-bird-tracker-compact)**. Nothing in the frame
+  tells them apart: the decoder has to know which product the beacon is.
+
+**Modulation.** The frame is built for LDK. With adaptive modulation off (`ARP54=0`) and a
+master RCONF (`IDP14`) of another modulation, the same 16 bytes go out on the master's
+modulation (LDA2 rounds 128 bits to 16 B). Before the merge such a TX was dropped every
+time. To receive it as an LDK frame, give a woodbuoy an LDK master, or adaptive modulation.
 
 # Part G — Depth pile aggregation
 
