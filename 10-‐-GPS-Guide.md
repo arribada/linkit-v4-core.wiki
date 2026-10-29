@@ -5,6 +5,19 @@ Complete reference for the **u-blox M10Q GNSS subsystem**: aggressive configurat
 > **Applicable to all variants**: Argos SMD, KIM, LoRa, RSPB — the M10Q is shared hardware.
 > **Source**: [`ports/nrf52840/core/hardware/m10qasync/m10qasync.cpp/hpp`](../../ports/nrf52840/core/hardware/m10qasync/m10qasync.cpp), [`core/services/gps_service.cpp/hpp`](../../core/services/gps_service.cpp).
 
+> **Revision 2026-10-09** — hot-start shortening + bench measurements on real sky (LinkIt KIM):
+> - **Constellation corrected to 0x07 (GPS+GAL+GLO), NOT 0x1F** — BeiDou B1C disables AssistNow
+>   on the M10. Firmware default (`26ab5c6a`) and turtle templates (`b4b1f718`) now use 7. This
+>   guide previously recommended 0x1F, which had silently disabled AssistNow in the field. See Part B.
+> - **Fast-path shortened** (`26ab5c6a`): never-poweroff default on LinkIt, skip of the redundant
+>   ANO/DBD replay and MON-VER/UID re-poll when the BBR is retained, per-session logs demoted off
+>   the critical path. Measured: wake→listen ~8 s→~4 s, hot TTFF ~8.5 s→4.6-7.2 s.
+> - **Measured ephemeris-aging limit**: within validity (~2-4 h) TTFF ~8 s; after a >4 h dive it
+>   collapses to ~27-32 s (ephemeris re-download): neither ANA nor ANO bridged the gap at the
+>   time of the measurement. See Part C (and the 2026-10-20 AOP wait it lists, not yet measured).
+> - **Power model**: the dominant consumer is Argos Doppler emission (~73-78 %), not the GPS rail;
+>   M10Q standby is 46 µA (not ~10 µA). See Part I.
+
 ---
 
 ## Table of contents
@@ -25,14 +38,19 @@ Complete reference for the **u-blox M10Q GNSS subsystem**: aggressive configurat
 
 # Part A — Why aggressive GPS for turtles
 
-| Surfacing window | TTFF M10Q (no aid) | TTFF warm/hot (AssistNow + BBR) |
+| Situation | Datasheet TTFF | Bench-measured (LinkIt KIM, real sky, 2026-10) |
 |---|---|---|
-| 30 s – 2 min (green turtle) | 26 – 35 s | **1 – 5 s** |
-| 5 – 10 min (loggerhead) | same | same |
+| Cold start / no aid | 26 – 35 s | ~29 s first boot (rail cut, BBR lost) |
+| Hot start, ephemeris fresh (< ~2-4 h) | 1 s | **~7.7 s** surface→PVT (wake ~4.5 s + acquire) |
+| After a > 4 h dive (ephemeris expired) | — | **~27-32 s** (ANA/ANO not bridging today — Part C) |
 
-**Objective**: fix < 10 s on every surfacing.
+**Objective**: fix < 10 s on every surfacing. **Achieved for surfacings within the ephemeris
+validity window (~2-4 h between dives); NOT yet for longer dives** — see the reality check in
+Part C and the open ANA-regeneration work.
 
-The whole pre-warm + warm-packet + deep-idle effort exists so that warm/hot start is the common case. Cold start is the exception (first deployment, BBR drained, ANO expired).
+The whole pre-warm + warm-packet + deep-idle effort exists so that warm/hot start is the common
+case. Cold start is the exception (first deployment, BBR drained, ANO expired). The residual gap
+is the deep-diving turtle whose ephemeris ages out between surfacings.
 
 ---
 
@@ -73,9 +91,16 @@ PARMW GNP21 25          # GNSS_HACCFILT_THR = 25 m (was 5 m)
 PARMW GNP10 3           # GNSS_FIX_MODE = AUTO (2D/3D)
 PARMW GNP11 0           # GNSS_DYN_MODEL = PORTABLE (best for turtles ~2-5 km/h)
 
-# === Constellations — all four major + augmentation ===
-PARMW GNP40 0x1F        # GPS + Galileo + GLONASS + BeiDou + QZSS
-# Default 0x0F (4 majors). 0x1F adds QZSS for Asia-Pacific deployments.
+# === Constellations — GPS + Galileo + GLONASS (NO BeiDou B1C) ===
+PARMW GNP40 0x07        # GPS + Galileo + GLONASS
+# ⚠️ Do NOT enable BeiDou (bit3) or 0x1F here. On the M10 (SPG 5.10), enabling
+# BeiDou B1C DISABLES AssistNow Online/Offline/Autonomous AND power-save entirely
+# (u-blox release notes UBX-22001426 §3.1.4). Since AssistNow is what makes the
+# warm/hot fix fast, B1C trades away the whole fast-fix strategy for a few extra
+# SVs — and the datasheet TTFF for GPS+GAL+GLO is identical (DS UBX-22013293 Table 1).
+# Firmware default is now 0x07 (commit 26ab5c6a); the turtle templates were corrected
+# from 15 to 7 in b4b1f718 — an earlier version of THIS guide recommended 0x1F, which
+# is what had silently disabled AssistNow in the field.
 
 # === Signal thresholds relaxed ===
 PARMW GNP42 6           # GNSS_MIN_CNO = 6 dBHz (default 10)
@@ -107,6 +132,87 @@ With AssistNow Offline (GNP27):
 **Prerequisite**: RTC must have an approximately correct time. The firmware restores `LAST_KNOWN_RTC` from flash at boot, which is sufficient for ANO validation. See [Part E](#part-e--rtc-strategy-for-gps).
 
 **ANO staleness gate** (GNP44 `GNSS_ANO_STALE_DAYS`, default 5 days, `0` = never discard): ANO data older than this threshold is rejected and the receiver falls back to cold-start timeout. Increase to 14–25 days if BLE updates are infrequent. Audit fix M2: explicit `RTC ≥ year 2000` guard on the staleness math prevents virtual-RTC stamps from spuriously rejecting fresh ANO.
+
+> **⚠️ Reality check — the "1-5 s even after long no-fix" above is NOT what the current
+> firmware delivers past the ephemeris validity window. Bench-measured on real sky
+> (2026-10-08/09, LinkIt KIM, rail kept on / BBR retained):**
+>
+> | Dive gap before surfacing | Wake→listen | **TTFF (→first PVT)** |
+> |---|---|---|
+> | 30 min (ephemeris fresh) | ~4.5 s | **~7.7 s** (true hot start) |
+> | **4 h** (ephemeris expired) | ~4.5 s | **~31.6 s** |
+> | **5 h** (ephemeris expired) | ~4.5 s | **~26.8 s** |
+>
+> The deep-idle WAKE stays fast at every gap (BBR keeps time/position/almanac), but
+> once the broadcast ephemeris ages out (validity ~2-4 h, GLONASS ~30 min) the FIX
+> collapses to cold-acquisition timescales (~27-32 s = ephemeris re-download), which a
+> short turtle surfacing misses. **BBR retention alone does NOT give a fast fix after a
+> long dive.** Both AssistNow Autonomous (ANA) and Offline (ANO) are supposed to bridge
+> this, but at the time of these measurements neither did:
+> - **ANA was cut before it finished.** The firmware set `CFG-ANA-USE_ANA` but powered the
+>   receiver off at the first fix, mid-computation. Since `1ac5d894` (2026-10-20) the session
+>   end polls `UBX-NAV-AOPSTATUS` and waits for ANA to go idle before reading out the DBD
+>   and powering off (IM §2.12.4.2): re-poll every 1 s, at most 20 s, no wait at all if the
+>   receiver does not answer within 500 ms. The MGA-DBD dump carries the ANA data, so a tag
+>   whose rail is cut gets it back at the next start, provided the time is injected. **Not
+>   yet measured on the board** (`[VAL-GNSS] aop_wait` lines). The session still ends at the
+>   first fix: ANA only computes from the ephemerides decoded during it.
+> - **ANO needs a current `gps_config.dat`.** The only in-repo file (`tests/data/
+>   mgaoffline.ubx`) is a 2022 fixture = expired. A real deployment must provision a
+>   fresh offline file (≤ GNP44 days old) over BLE/USB before release, or ANO injects
+>   nothing.
+>
+> **To actually get a fast fix after a >4 h dive, one of these must work** (both need
+> bench validation): (a) ANA — the AOP idle wait is coded (above); keeping the receiver on
+> past the first fix on a long-enough surfacing, so that ANA has ephemerides to work from,
+> is not; ANA then lasts ~3 days, so only an occasional long session is needed; (b) provision
+> and keep a fresh ANO file — injected even when the BBR is retained once the orbits are
+> stale (C.1).
+
+## C.1 Start-type classifier & state-aware assistance (commit `16d35058`, 2026-10)
+
+The firmware now **knows which start type it is in** and chooses assistance accordingly,
+instead of treating every BBR-retained session identically.
+
+**Classifier (observe-only).** UBX-NAV-SAT already streams per-SV orbit flags every session
+(`ephAvail`/`almAvail`/`anoAvail`/`aopAvail` + `cno`); the driver used to keep only `numSvs`
+and the max quality and discard the rest. It now aggregates them (`n_eph`/`n_alm`/`n_ano`/
+`n_aop`/`n_good`, zero extra UBX traffic) and logs one line per session (validation builds):
+
+```
+[VAL-GNSS] start_class=S1_hot bbr=1 n_eph=8 n_aop=0 n_ano=0 n_alm=10 n_good=7 numSvs=11
+```
+
+| Class | Meaning | Implied TTFF |
+|---|---|---|
+| **S0_cold** | BBR lost (rail was cut) — the common case for a deep diver | ~23-32 s (assisted) |
+| **S1_hot** | BBR + fresh broadcast ephemeris (`n_eph≥4`) | ~5-8 s |
+| **S2_warm_ana** | BBR, eph stale, ANA predicted orbits present (`n_aop≥4`) | ~4 s |
+| **S3_warm_ano** | BBR, eph+ANA stale, host ANO loaded (`n_ano≥4`) | ~2-7 s |
+| **S4_stale_clready** | BBR but all orbits expired (the >4 h-dive hole), ≥5 SV good C/N0 | PVT ~27-32 s; **CloudLocate MEAS20 eph-independent** |
+| **S5_weak** | too few good SV | no fix this window |
+
+**State-aware ANO injection.** The blanket "skip ANO/DBD whenever BBR is retained" of commit
+`26ab5c6a` was too aggressive: after a >4 h dive the BBR is retained but the ephemeris is
+expired, and ANO is exactly what bridges that. The skip is now gated on orbit freshness
+(`bbr_orbits_likely_fresh()`, proxy = last fix < ~2 h ago, available at configure time):
+- **BBR + orbits fresh** → inject nothing, straight to receive (hot fast path unchanged; must
+  not clobber live-fresh orbits per MAX-M10S IM §3.12.3.2);
+- **BBR + orbits stale** → run `sendofflinedatabase` so a fresh host ANO file is injected;
+- **BBR** (either case) → the DBD replay is always skipped (redundant — the receiver holds its
+  own last dump live);
+- **BBR lost** (cold, the deep-diver norm) → full assistance chain: TIME+POS, the DBD, then
+  the ANO (since `1ac5d894` an ANO with data no longer cancels the DBD).
+
+**Half done:** the REGEN-TAIL. Its second half is coded (`1ac5d894`): at the session end the
+firmware waits for NAV-AOPSTATUS to report ANA idle, at most 20 s, before the DBD read-out —
+not yet measured on the board. Its first half is not: on a long-enough surface, keep
+receiving past the first fix so ANA has ephemerides to compute from (lasts ~3 days) — this is
+what keeps a surface-heavy / non-turtle deployment permanently in S1/S2. It sits on the
+delicate session-end path and is parked, with never-poweroff in the templates, until it can
+be measured at the PPK. For a deep-diving
+turtle whose rail is cut (BBR lost every long dive), **CloudLocate (S4) is the real bridge** —
+it needs no ephemeris at all.
 
 ---
 
@@ -555,20 +661,58 @@ Lets a real position (cached or freshly captured) take precedence over a Doppler
 | Cold start (no AssistNow) | 30 s | 25 mA | 210 µAh |
 | Warm start (AssistNow) | 5 s | 25 mA | 35 µAh |
 | Hot start (AXL pre-trigger) | 1-3 s | 25 mA | 14-21 µAh |
-| Deep-idle wake (GNP52) | 1-5 s | 25 mA initial + ~10 µA continuous | ~5-25 µAh |
+| Deep-idle wake (GNP52) | 1-5 s | 25 mA initial + **46 µA** continuous on V_IO | ~5-25 µAh/fix + rail |
 
-**AssistNow divides GPS energy by ~6×.** Most impactful single setting.
+**AssistNow divides GPS energy by ~6× — when it works (see the reality check in Part C).** Most impactful single GPS setting.
 
-## I.2 Annual budgets (4 surfacings/day)
+> **⚠️ Correction (2026-10): the M10Q software-standby current is 46 µA on V_IO**
+> (SAM-M10Q DS Table 15), NOT the ~10-12 µA the old code comments and the table above
+> assumed — roughly 4× higher. 46 µA ≈ 1.1 mAh/day ≈ 0.40 Ah/yr for the never-poweroff rail.
 
-| Configuration | Annual GPS conso |
+## I.2 Annual budgets (never-poweroff rail, 2026-10 figures)
+
+| Configuration | Annual GPS-rail conso |
 |---|---|
 | Cold start every time, no AssistNow | 4 × 210 µAh × 365 = **307 mAh/yr** |
 | Warm start, AssistNow only | 4 × 35 µAh × 365 = **51 mAh/yr** |
-| Hot start, AXL pre-trigger + AssistNow | 4 × 20 µAh × 365 = **29 mAh/yr** |
-| Deep-idle GNP52=0xFFFFFFFF + AssistNow | (12 µA × 24 h × 365) + (4 × 20 µAh × 365) = **134 mAh/yr** |
+| Deep-idle GNP52=0xFFFFFFFF + AssistNow | (46 µA × 24 h × 365) + fixes = **~400 mAh/yr** rail + fixes |
 
-Note: deep-idle always-on is 4× more conso than aggressive AXL+AssistNow with rail cut between surfacings. But: deep-idle eliminates cold-start failures entirely on sealed devices that lose BBR power. The right trade-off depends on whether you trust the supercap V_BCKP retention vs. the cost of 100 mAh/yr extra.
+## I.3 The real power picture (2026-10 power model)
+
+**The GPS rail is NOT the battery problem. The dominant consumer is Argos Doppler RF
+emission — ~73-78 % of the whole daily budget** in every realistic turtle scenario
+(frequent/mixed/sparse surfacings). A turtle surfacing ~59×/day fires ~400-590 Argos
+frames/day, but only ~6-8 satellite passes/day can actually hear them → most of that PA
+energy is wasted. This is a **model** (datasheet currents, TX energy scaled from the KIM2),
+not a field measurement — and the WWF-YanaRiba post-mortem does not attribute its stops to
+a drained battery (RF steps with the battery level still flat, then clean stops).
+
+- **Highest-leverage lifetime optimization: hold the TX for a satellite window.** The gate
+  exists, off by default: `SAT_PREPASS_EN` (PPP07, orthogonal to the Argos mode since
+  2026-08) holds each TX until the next computed pass, and falls back to periodic TX when
+  the AOP is missing or expired, or the window is beyond `SAT_PREPASS_MAX_WAIT_S` (PPP09).
+  A realistic 5-10× emission cut turns ~6 weeks into ~6-12 months on the same pack (model).
+  Secondary: cap `SURFACING_BURST_MAX_MSG` (ARP43, 0 = unlimited by default), or the TX
+  rate limiter (`RATE_LIMIT_EN`, RLP01, off by default). Whether a template turns them on
+  is a per-project choice.
+- **Never-poweroff (GNP52 sentinel) is worth it — but mainly for FIX QUALITY, not energy.**
+  Break-even is ~7 surfacings/day (turtle does ~59), so on energy it wins ~8.5×, but that
+  saving is only ~3 % of the daily budget. The real reason to keep the rail on is that a
+  hot start fits a 90 s surface window and a 29 s cold start does not. Two caveats before
+  trusting the energy math: (1) the firmware drives the EXTINT wake line LOW on purpose
+  for the whole deep idle — a released line woke the M10 on any edge, and the resulting
+  "backup refused" cost a measured ~2 mA. If the M10 enables an internal pull-up on EXTINT
+  in standby, that LOW drive leaks 75-375 µA (~9 mAh/day — would erase the saving). Never
+  measured: settle it at the PPK (LOW against HIGH, and no spurious wake) before changing
+  the pin. (2) VSYS-vs-V_IO is already mitigated in firmware — VSYS is
+  held at 3.3 V whenever the GNSS rail is on (`nrf_pmu.cpp`, `is_gnss_rail_active`), so the
+  M10 V_IO never sees the 2.3 V idle rail (at the cost of the nRF's own 2.3 V idle saving).
+- **SMD module sleep between TX: split by phase.** Within a surfacing burst (frames 5-30 s
+  apart) keep the module warm (STOP, ~100 ms wake) so each ping is ~1.3-1.7 s instead of a
+  ~8 s cold start; between dives (20 min+) cut the rail / STANDBY (STOP would burn ~27 mAh/day).
+
+Rough lifetime (emission-dominated model): 2400 mAh → ~6-15 weeks; 7.2 Ah → ~4.4-10 months —
+with neither the satellite-window gate nor a burst cap turned on.
 
 ---
 

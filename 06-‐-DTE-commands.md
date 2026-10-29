@@ -48,7 +48,7 @@ match the payload you sent").
 | Code | Name | Description |
 |------|------|-------------|
 | 0 | OK | Success |
-| 1 | INCORRECT_COMMAND | Unknown command |
+| 1 | INCORRECT_COMMAND | Unknown command — **never answered under the name you sent**: a command the build does not know gets **no reply at all** from v4.2.0 (the reply cannot be named), and before v4.2.0 a reply under *another* command's name ([Port robustness](#port-robustness--five-defects-fixed-2026-08-26), defect 3). Tell what a build supports from PARML / STATR, never by sending the command |
 | 2 | NO_LENGTH_DELIMITER | No `#` between the command name and the length |
 | 3 | NO_DATA_DELIMITER | No `;` between the length and the payload |
 | 4 | DATA_LENGTH_MISMATCH | `#LEN` does not equal the payload length. **`#LEN` is HEXADECIMAL** — see below |
@@ -95,7 +95,7 @@ match the payload you sent").
 | [SATTX](#sattx----manual-argos-transmit) | Manual Argos satellite transmission |
 | [SATDP](#satdp----satellite-doppler-calibration) | Start periodic Doppler TX calibration |
 | [SMDDFU](#smddfu----smd-satellite-dfu) | SMD module firmware update |
-| [SMDTST](#smdtst----smd-spi-test) | SMD SPI connectivity test |
+| [SMDTST](#smdtst----smd-spi-test) | SMD SPI connectivity test — **includes a real Argos TX** |
 | [SATVF](#satvf----communications-credentials-verify) | Verify comm module credentials (Argos or LoRa) |
 | **Sensor Commands** | |
 | [SENSR](#sensr----read-sensor-values) | Read live sensor values |
@@ -109,6 +109,7 @@ match the payload you sent").
 | [GNSSI](#gnssi----gnss-device-info) | Read GNSS module info |
 | [GNSSA](#gnssa----gnss-almanac-status) | Read GNSS almanac status |
 | [GNSSBCKP](#gnssbckp----gnss-backup-cell-charge-mode) | Trigger / stop the V_BCKP coin-cell charge mode |
+| [CAMTST](#camtst----camera-test) | Camera test: card, clock, a short recording and its stop, each checked on the SD card (`CAM_CONTROL=UART`) |
 | **RF Test Commands** | |
 | [COMCW](#comcw----continuous-wave-rf-test) | Start/stop CW RF emission (SMD / LoRa) for certification / antenna test |
 | **LoRa/Bridge Commands** | |
@@ -579,6 +580,12 @@ $SMDTST#000;\r
 → $O;SMDTST#LEN;<test_results_text>\r
 ```
 
+> **It transmits.** After the read-only SPI commands (PING, versions, IDs,
+> RCONF, KMAC...), phase 2 is a TX flow test — RCONF save, KMAC reload and an
+> **immediate Argos transmission**. Do not run it on a bench without an antenna
+> or a load and a supply that holds the TX current. For a read-only check of
+> the SPI link, use `$SMDDFU#001;5` (firmware version).
+
 ## SATVF -- Communications Credentials Verify
 
 Read credentials back from the communication module hardware and compare with config store values. Auto-detects the module type (Argos satellite or LoRa).
@@ -914,6 +921,61 @@ $GNSSA#000;\r
 
 Response: present, file_size, total_records, valid_records, stale.
 
+## CAMTST -- Camera Test
+
+`CAM_CONTROL=UART` builds only (the RunCam on its UART, see [Parameters —
+Camera](09-‐-Parameters.md#camera-runcam)). Runs the camera's **real session**, the
+one the tag runs at sea — rail on, card check, camera clock set to UTC, a start,
+a recording of a few seconds, a stop, rail off — with every press checked on the
+camera's SD card, and answers with what the card said. The pre-deployment check
+of "will this camera film".
+
+Anywhere else — BUTTON builds, builds without a camera, and every firmware up to
+v4.2.0 — the command is unknown: no reply at all from v4.2.0, another command's
+reply before. Send it only when `STATR` gives `CAT00=2`.
+
+```
+$CAMTST#000;\r
+→ (about 20 s later) $O;CAMTST#026;0,119,14309,15079,2552,1,1,1,1,19496,2\r
+```
+
+**Asynchronous**, like GNSSI: nothing is answered at once (except `BUSY`); the
+response comes when the camera is off again — ~20 s, ~40 s when CAP07 costs the
+camera a restart, at most 180 s (then `TIMEOUT`, camera cut). Leaving
+configuration mode during a test, or a `FACTW` / `RSTBW`, stops and cuts the
+camera and answers nothing. The test applies CAP07 like any session.
+
+| # | Field | Meaning |
+|---|---|---|
+| 1 | `status` | Outcome, below |
+| 2 | `features` | GET_DEVICE_INFO feature bits, decimal (119 = 0x0077, the Split 4); 0 if the camera never answered |
+| 3 | `free_mb` | SD card free space, MB — last read (after the test recording); −1 if never read |
+| 4 | `total_mb` | SD card size, MB; −1 if never read |
+| 5 | `remaining_s` | Recording time the camera gives its card, s (before the test); −1 if never read |
+| 6 | `recording` | 1 = the recording was seen filling the card |
+| 7 | `stopped` | 1 = the stop was seen on the card (it stopped filling before the rail cut) |
+| 8 | `clock` | 1 = the camera's clock was set (RTC set, CAP06 ≠ AUTO) |
+| 9 | `starts` | Starts sent: **2 = the camera's auto-record disagrees with CAP06** — the first start was undone and pressed again. Works, but fix CAP06 or the camera menu |
+| 10 | `duration_ms` | Test duration |
+| 11 | `resolution` | The camera's resolution as read, CAP07 codes: 1 1080P60, 2 1080P50, 3 1080P30, 4 720P60, 0 unknown — after a CAP07 restart, the new one |
+
+| `status` | Name | Meaning |
+|---|---|---|
+| 0 | OK | Recording and stop both seen on the card |
+| 1 | NO_ANSWER | No answer to GET_DEVICE_INFO: camera absent, unpowered or miswired |
+| 2 | NO_SPACE | The camera gives its card no recording time: full, missing or unusable |
+| 3 | NOT_RECORDING | The card did not fill, even after a second start |
+| 4 | UNVERIFIED | The session ran but the card could not be read to check it (presses believed) |
+| 5 | STOP_FAILED | Still recording after every stop: the rail was cut on a recording |
+| 6 | LINK_ERROR | The UART would not open, or refused the start |
+| 7 | BUSY | The camera is in a session already, or held by the bench console — answered at once |
+| 8 | TIMEOUT | No outcome within 180 s: the camera was cut |
+
+Every field is sent whatever the status — a failing camera still says how far
+it got. The same outcome, and what the session read, stay readable afterwards
+with `STATR` (CAT01-CAT06, [Parameters — Camera](09-‐-Parameters.md#camera-runcam)). The test leaves a few seconds of video on the card (~30 MB at 1080p60).
+Errors: `INCORRECT_DATA` (5) on a camera build whose camera object is missing.
+
 ---
 
 # LoRa/Bridge Commands
@@ -1157,6 +1219,11 @@ Found by an autonomous bench campaign (`tests/bench/dte_campaign.py`), all fixed
 and verified before/after on hardware. They matter because the DTE port is
 reachable over BLE and USB on a **sealed** device: three of them let a malformed
 frame silence or freeze the beacon.
+
+The fixes ship from **v4.2.0**. A host still talking to v4.1.10 or older meets
+these defects as described, so a configuration tool must request only the keys
+PARML lists, match each reply by its command name, and put a timeout on every
+command.
 
 | # | Defect | Consequence |
 |---|---|---|

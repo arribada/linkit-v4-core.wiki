@@ -13,7 +13,7 @@ Related pages:
 | Network | Private ChirpStack v4, EU868, OTAA, DR3 (SF9, 115 B payload), unconfirmed uplinks (`LRP13`=0), ADR off (`LRP11`=0) |
 | TX mode | LEGACY (`ARP01`): every fix is sent at once; `ARP05` = 1200 s heartbeat as a safety net |
 | Cadence | A fix every 5 min under way (`ARP11` = 300 s), hourly when moored (`MRP05` / `MRP06`) |
-| Frames | GPS_SINGLE / GPS_MULTI (up to 12 positions at DR3), including GPS frames whose index 0 is a NO_FIX marker (`valid`=0), a dated proof of life; SENSOR heartbeat when moored (repeats the last fix with a fresh battery reading); STATUS (first frame after boot, idle heartbeat). All but CloudLocate end with the 4-byte MOTION block |
+| Frames | GPS_SINGLE / GPS_MULTI (up to 12 positions at DR3), including GPS frames whose index 0 is a NO_FIX marker (`valid`=0), a dated proof of life; SENSOR heartbeat when moored (repeats the last fix with a current battery reading, at most 30 min old); STATUS (first frame after boot, idle heartbeat). All but CloudLocate end with the 4-byte MOTION block |
 | Store-and-forward | LinkCheck: a position is spent only once a gateway heard a frame carrying it. Up to 24 positions kept in RAM |
 | Power | Solar + 1S LiPo, no GNSS backup cell (`GNP52` = 0) |
 

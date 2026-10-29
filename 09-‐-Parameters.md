@@ -617,28 +617,159 @@ applies when the current time sits outside every computed window.
 
 # Camera (RunCam)
 
-Not compiled in by default on any board. A camera build is an explicit choice:
-`CAM_ENABLE=1 ./scripts/build_linkitv4_kim.sh` (sets `ENABLE_CAM_SENSOR=1`;
-mutually exclusive with `BUZZER_ENABLE`, they share `GPIO_EXT_GPIO5`). The
-parameters below are only advertised by `PARMR`/`PARMW` on such a build.
+Not compiled in by default on any board. A camera build is an explicit choice
+(`CAM_ENABLE=1`, which sets `ENABLE_CAM_SENSOR=1`; mutually exclusive with
+`BUZZER_ENABLE`, both need `GPIO_EXT_GPIO5`), and `CAM_CONTROL` says how the
+camera is driven:
 
-**Pins and satellite-module compatibility (LinkIt V4).** The camera uses P0.09
-(`CAM_PWR_EN`, `GPIO_EXT_GPIO4`: high = camera rail on) and P0.16
-(`CAM_PWR_BUTT`, `GPIO_EXT_GPIO5`: high for 2 s = one press on the camera's
-power / stop-record button). **KIM2: compatible**, nothing else uses P0.09.
-**SMD SPI: incompatible** — P0.09 is that transport's chip-select (SPIM2, see
-[11 — Satellite Communication](11-‐-Satellite-Communication.md) § A.2).
-**SMD UART: compatible** — the SPI driver is not even linked, so P0.09 is free;
-it is the transport to use for a camera on an SMD base. A trial build
-(`-DARGOS_SMD=ON -DSMD_UART=ON -DCAM_ENABLE=1`) compiles cleanly, but the
-combination has never run on hardware and `build_linkitv4_smd.sh` does not pass
-`CAM_ENABLE` yet. RSPB has no camera pins.
+```bash
+CAM_ENABLE=1 ./scripts/build_linkitv4_kim.sh          # CAM_CONTROL=BUTTON, KIM2
+CAM_ENABLE=1 ./scripts/build_linkitv4_smd.sh --uart   # CAM_CONTROL=BUTTON, SMD UART
+CAM_ENABLE=1 ./scripts/build_linkitv4_smd.sh          # CAM_CONTROL=UART,   SMD SPI
+```
 
-The camera's power sequences (LDO + a 2 s press on its power button) run as
-scheduler tasks, so a toggle costs nothing to GNSS / TX / SWS. The one place
-that blocks for the sequence is the shutdown path (`Service::stop()`, the
-session timeout): there the camera must really have closed its SD card file
-before the rail is cut. The cycle always starts with the OFF period.
+The parameters below are only advertised by `PARMR`/`PARMW` on such a build,
+CAP06 on a `CAM_CONTROL=UART` build only.
+
+**Pins and satellite-module compatibility (LinkIt V4).**
+
+| | `CAM_CONTROL=BUTTON` (default) | `CAM_CONTROL=UART` |
+|---|---|---|
+| Rail (high = on) | P0.09 `CAM_PWR_EN` (`GPIO_EXT_GPIO4`) | P0.16 `CAM_PWR_EN` (`GPIO_EXT_GPIO5`) |
+| Recording | P0.16 `CAM_PWR_BUTT`: high for 2 s = one press on the camera's power button | UARTE1, 115200 8N1: nRF TX P0.14 → camera RX, nRF RX P0.26 ← camera TX |
+| KIM2 | compatible | **refused**: the KIM2 needs UARTE1 |
+| SMD SPI | **refused**: P0.09 is its chip-select (SPIM2, [11](11-‐-Satellite-Communication.md) § A.2) | compatible: the one transport that frees UARTE1 |
+| SMD UART | compatible — compiles, never run on hardware | **refused**: the SMD needs UARTE1 |
+| LoRa RAK3172 | not built with a camera | **refused**: the RAK3172 needs UARTE1 |
+
+CMake refuses the "refused" pairings at configure time. RSPB has no camera pins.
+
+The power sequences run as scheduler tasks, so a session costs nothing to
+GNSS / TX / SWS. The one place that blocks for the sequence is the shutdown
+path (`Service::stop()`, the session timeout): there the camera must really
+have closed its SD card file before the rail is cut. The cycle always starts
+with the OFF period.
+
+## UART control (`CAM_CONTROL=UART`)
+
+The RunCam Device Protocol (RunCam's split cameras, the Split 4 among them) is
+binary: `0xCC | command | payload | CRC-8/DVB-S2`. What it changes, and what it
+does not:
+
+- **Power stays on the rail.** On and off is a long press of the camera's
+  power button, which the protocol cannot simulate — it only clicks. The camera
+  is expected to boot when its rail comes up.
+- **Recording goes over the UART**, and on the Split 4 it is still a
+  **toggle**. Bench, 2026-10-26 (Split 4, features `0x0077`): POWER_BUTTON
+  (`CC 01 01 E7`) starts AND stops a recording; START_RECORDING and
+  STOP_RECORDING are **both ignored**. CAMERA_CONTROL is never acknowledged.
+- **But the camera reports its card**, live: SDCARD_CAPACITY (setting 3,
+  `"free/total"` MB) drops every second while it records (4–5 MB/s at 1080p60,
+  visible 1 to 3.5 s after the start) and stops dropping within 1.4 s of the
+  stop; REMAINING_TIME (setting 4, s) follows. So **every press is checked on
+  the card** — the driver no longer believes, it measures, whenever the camera
+  advertises settings access (`SETTINGS`, bit 4).
+- **The camera's clock** (setting 6, `"YYYYMMDDTHHMMSS.0"`, writable) reads
+  back **8 h ahead** of what was written (factory time zone). The driver writes
+  UTC − 8 h, so the camera stamps its files in UTC.
+- **A dead, unpowered or miswired camera is seen.** No answer to
+  GET_DEVICE_INFO means no ON entry: the session closes with an OFF entry.
+
+A session, as `RunCamUartDevice` runs it:
+
+1. Rail on. One second later the UART opens (not with the rail: its RX
+   pull-up would feed the camera's TX pin while the camera's own rails ramp up)
+   and GET_DEVICE_INFO goes out, then once a second; each answer is read 200 ms
+   after its request.
+2. The camera answers: protocol and features are logged once. No command goes
+   out before **7 s** after the rail, answered or not — a camera still booting
+   drops commands without a word.
+3. **Card check**: REMAINING_TIME = 0 (card full, missing or unusable) fails
+   the session — no ON entry for a camera that films nothing.
+   **Resolution**: RESOLUTION (setting 5) is read. If CAP07 asks for another one
+   the camera offers, it is written — the camera only takes it up at its next
+   boot — so the camera is **restarted through its rail**: first two free-space
+   reads (an auto-recording camera is already filming, and a cut would end that
+   file without its index; if so, one POWER_BUTTON stop, checked the same way),
+   then the rail off 2 s (link down, TX low first), then the boot again from
+   step 1. Once per session: a camera that reads back otherwise after it is left
+   as it is. A refused write, or a name the camera does not offer, changes
+   nothing.
+4. **Clock**: the RTC's UTC time, less 8 h, when the RTC is set (not under
+   AUTO: the file is already open).
+5. **Start**, per CAP06, then two free-space reads **2.5 s** after it and
+   **3 s** apart. At least **2 MB** written between them → ON. Otherwise one
+   more POWER_BUTTON press (which also puts right a camera whose auto-record
+   disagrees with CAP06, or a press the camera missed), checked the same way;
+   still nothing → the session fails, camera measured in standby, rail cut.
+6. At the end of the ON period: **stop**, per CAP06, then the same two reads.
+   The card has stopped filling → link down with TX driven low → rail off
+   (≥ 5.5 s after the stop: the MP4 index is written). Still filling → one
+   more POWER_BUTTON press, up to two, each checked; after that the rail is cut
+   regardless (logged) rather than hold the battery hostage.
+7. No answer within **15 s**: the session fails and the next one tries again.
+   Under TOGGLE and COMMANDS nothing was recording and the rail is cut at once.
+   Under AUTO the camera is assumed recording from 7 s on — the broken line may
+   be its TX — so it gets a blind stop first and the rail goes 3 s later.
+
+Each settings read is looked for every 100 ms and sent once more if nothing
+valid came back within 1.5 s (or a corrupt answer did). **A read that stays
+unanswered is never guessed**: the press is believed, as on a camera without
+settings access, which gets exactly the sequence of before the card checks
+(start, 1.6 s, ON; stop, 3 s, rail off). A press is only ever repeated on a
+measurement — a repeat is a toggle. Typical: ON ~13 s after the rail, OFF ~6 s
+after the stop; worst case ~44 s and ~35 s (CAMService's safety timeout is 120 s
+on these builds).
+
+The checks read the card as a recording fills it: **the camera's loop
+recording must be OFF**, or a full card reads as unable to record. The
+blocking shutdown (`Service::stop()`, the safety timeout) stays blind: it never
+presses twice, a stop already sent is waited out, not repeated.
+
+**Pre-deployment test**: [`$CAMTST`](06-‐-DTE-commands.md#camtst----camera-test)
+runs this session from configuration mode, with a few seconds of recording, and
+answers with the card's numbers and an outcome.
+
+**Wiring.** The camera takes the slot lines the SMD UART used, so **the SMD
+module must no longer be electrically on P0.14 / P0.26** — its LPUART1 debug
+TX lands on P0.26: left connected it drives against the camera's TX, and the
+camera's idle-high TX feeds an SMD whose rail is cut. On a bench build,
+`%SATLOG` with the camera off listens on P0.26 and tells whether anything still
+drives it.
+
+*Bench, 2026-10-26 — proven.* An SMD module (UART-AT firmware) left on these
+lines is **back-powered through them** with its rail cut, and runs as soon as
+its NRST is released: its UART then holds P0.26 and the camera's answers never
+reach the nRF (no edge at all on the pin, `%CAM SNIFF`), while our commands
+still reach the camera. The nRF holds SAT_RESET low from boot, so all is well
+until the first SmdSat power-off — every one ends with `SAT_RESET` released to
+high-Z (`$SMDDFU`, a TX session...). `%SATRST 0` (NRST held low) brings the
+camera back at once, `%SATRST Z` masks it again; only an nRF reset clears it in
+normal firmware. The camera sessions then fail cleanly (`NO_ANSWER`, rail cut),
+nothing worse. So: an SMD on a camera board must run an SPI firmware that
+leaves its UART pins unconfigured, or be off these lines. RunCam does not document the logic level: measure the camera's TX at
+rest before connecting (3.3 V expected; 1.8 V would need a level shifter), share
+the ground, and fit 1 kΩ series resistors. While the camera rail is on, VSYS is
+held at 3.3 V (`GPIOPins::is_cam_rail_active`): at 2.3 V the camera's TX would
+exceed the nRF pin's VDD + 0.3 V maximum. With the rail off the nRF TX is
+driven low and RX has no pull-up, down to System OFF.
+
+**Bench console** (`--bench`), `%CAM`:
+
+| Command | Effect |
+|---------|--------|
+| `%CAM [STATE]` | Driver state, what the camera answered, CAP06, the recording the driver believes in (`rec`) and whether the card confirmed it (`verified`), the card last read (`free_mb`, `remaining_s`; −1 = not this session), `clock` set, captures, CRC errors, UART `rx_errors` |
+| `%CAM ON` / `%CAM OFF` | The real sequences, CAP06 included |
+| `%CAM PWR 1` / `0` | Rail only, no recording command, for manual exploration. `0` cuts without a stop: a recording in progress is lost |
+| `%CAM INFO` | GET_DEVICE_INFO, decoded |
+| `%CAM CTRL <0..4>` | CAMERA_CONTROL: 0 Wi-Fi/Mode (**three within 2 s in standby factory-reset the camera**), 1 power (record toggle), 2 change mode, 3 START_RECORDING, 4 STOP_RECORDING |
+| `%CAM RAW <cmd> [byte..]` | Any command, hex; header and CRC added, one second of answer shown — for the settings commands (0x10 / 0x11 / 0x13) |
+| `%CAM LINK` | The UART link's driver and peripheral state, raw (NrfUartAsync, libuarte, UARTE1 registers, pin configuration) — when the link seems deaf |
+| `%CAM SNIFF` | GET_DEVICE_INFO, then both lines watched at the pin level for 60 ms: edges on our TX and on the camera's TX, and what libuarte received — tells a mute camera from a deaf nRF |
+| `%SATRST 0` / `Z` | The satellite module's NRST by hand: held low (its boot state) or released to high-Z (what SmdSat leaves after a power-off) |
+
+`INFO`, `CTRL` and `RAW` need the camera ON or held by `PWR 1`. Set CAP01=0
+first for manual work, or CAMService runs its own sessions underneath.
 
 | Key | Name | Type | Range | Description |
 |-----|------|------|-------|-------------|
@@ -648,6 +779,32 @@ before the rail is cut. The cycle always starts with the OFF period.
 | CAP04 | CAM_PERIOD_ON | UINT | 0..2³²-1 | Time the camera stays powered (s). 0 disables the service. |
 | CAP05 | CAM_PERIOD_OFF | UINT | 0..2³²-1 | Time between captures (s). |
 | LBP13 | LB_CAM_EN | BOOL | 0/1 | Camera enable in low-battery mode (with `LBP01`; default 0 = camera off in LB). |
+| CAP07 | CAM_RESOLUTION | UINT | 0..4 | `CAM_CONTROL=UART` only. Recording resolution to apply: 0 keep the camera's own (default — nothing written), 1 1080P60, 2 1080P50, 3 1080P30, 4 720P60 — the four the Split 4 offers over its UART, not the 4K / 2.7K of its manual. Matched by name in the camera's own list. Applied by a camera restart in the next session that finds it different (see above), ~20 s more that once. Measured: the 1080p modes all write ~5 MB/s, 720P60 ~1.9 MB/s (2.6× the recording time). |
+| CAP06 | CAM_REC_MODE | UINT | 0..2 | `CAM_CONTROL=UART` only. How the first start and stop are sent; it should match the camera's own auto-record setting (its OSD menu). 0 TOGGLE (default, **the Split 4 setting**): auto-record OFF, one power-button press to start, one to stop. 1 AUTO: auto-record ON, nothing sent at start, one press to stop; the camera's clock is not set. 2 COMMANDS: START/STOP_RECORDING first — the Split 4 ignores both (bench 2026-10-26): every session then costs a POWER_BUTTON fallback at the start, and a camera seen to ignore START is stopped with POWER_BUTTON straight away (the blocking shutdown included). On a camera with settings access a mismatch costs one extra press, checked on the card, not the session (`$CAMTST` reports `starts=2`); without it, every start becomes a stop. Read at every power-on. |
+
+**Status keys** (`STATR`, read-only; CAT01-CAT06 `CAM_CONTROL=UART` only): what the last
+camera session found, written at its end — in RAM, persisted by the store's
+periodic flush, so readable after a recovery.
+
+| Key | Name | Meaning |
+|-----|------|---------|
+| CAT00 | CAM_CONTROL_MODE | How this build drives the camera: 1 BUTTON, 2 UART. On **every** camera build, BUTTON included (absent without a camera, and from all firmware up to v4.2.0, whose camera is always BUTTON: `CAP01` listed by PARML), rewritten from the build at each STATR — the one key a configuration tool needs to know which camera screens to show |
+| CAT01 | CAM_LAST_OUTCOME | How the last session ended: the `$CAMTST` status codes 0-6 (0 OK, 1 no answer, 2 no space, 3 not recording, 4 unverified, 5 stop failed, 6 link error); 255 = no session since the store was made |
+| CAT02 | CAM_SD_FREE_MB | SD free space, MB (4294967295 = not read that session) |
+| CAT03 | CAM_SD_TOTAL_MB | SD size, MB |
+| CAT04 | CAM_REC_TIME_LEFT_S | Recording time the camera gave its card, s |
+| CAT05 | CAM_RESOLUTION_READ | The camera's resolution as read, CAP07 codes (0 = unknown) |
+| CAT06 | CAM_FEATURES | GET_DEVICE_INFO feature bits (119 = 0x0077, the Split 4; 0 = no answer) |
+
+**Split 4 facts behind CAP07** (bench 2026-10-27): RESOLUTION is a
+TEXT_SELECTION numbered **from 0** (0 1080P60, 1 1080P50, 2 1080P30, 3
+720P60 — the camera refuses 4); a write is stored at once but only used from the
+camera's next boot; its GET_SETTINGS listing always says `1080P60FPS`, whatever
+the setting — only the detail value is true (the bench camera was found at
+1080P50). That camera also **starts recording on its own at power-up**: with
+CAP06 = 0 every session then costs one more press (the first stops that file,
+the card says so, the second starts the session's) and leaves a short extra
+file. Switch its auto-record off in its menu, or use CAP06 = 1.
 
 The camera is usable underwater, so it is never descheduled by a dive and
 ignores the surfacing cooldown (D.6 in
@@ -753,7 +910,7 @@ These sensors follow the same ENABLE / PERIODIC / TX_MODE pattern. All require t
 
 **Conductivity-Depth-Temperature (CDT)** — Keys: CDP01-CDP05. Multi-parameter oceanographic sensor.
 
-**Camera** — Keys: CAP01-CAP05. Triggers an external camera on surfaced or accelerometer wakeup events.
+**Camera** — Keys: CAP01-CAP06 (CAP06 on `CAM_CONTROL=UART` builds only). Triggers an external camera on surfaced or accelerometer wakeup events.
 
 ## Mortality Detection (RSPB)
 
@@ -819,6 +976,10 @@ Requires `ENABLE_MORTALITY_SENSOR` at build time (auto-enabled on RSPB). Combine
 > - Debug build on LinkIt V4 (KIM/SMD/LoRa) → **USB_CDC (1)**
 >
 > The compile-time default can be overridden at runtime via `PARMW,DBP01,<mode>`. The override persists in flash. See [Building § Release build behaviour](03-‐-Building.md#release-build-behaviour--debug-output-is-off-by-default).
+
+| Key | Name | Default | Description |
+|-----|------|---------|-------------|
+| DBP02 | SYSTEM_LOG_LEVEL | INFO (3) | **Which lines the flash journal (`system.log`) keeps.** Since 2026-10. **INFO (3)**: one line per step (boot, state change, dive and surfacing, GNSS session, each transmission) plus every warning and error — what every earlier firmware wrote. **WARN (2)**: warnings and errors only; for a tag nobody will read again, a nominal day then writes almost nothing (3 lines in the simulated turtle day, against ~1250 at INFO). **ERROR (1)**: errors only. **OFF (0)**: nothing. Applies on every board and build. The **boot record is always written** — firmware version, reset cause, crash backtrace — because the level only takes effect at PreOperational entry; a value written over DTE applies when the tag leaves configuration. **The console is never filtered**, and neither is any other log (GNSS, sensors, SWS). Lower levels change what is recorded, never what the tag does. |
 
 ---
 
@@ -1296,6 +1457,15 @@ Internal SMD module state, exposed read-only for field-debug. Both are persisted
 # Battery & System Status (Read-only)
 
 These values are read via `$STATR`:
+
+> **How often the battery is sampled.** Routine refreshes (every configuration
+> read the services make, TX and GNSS logs, packet battery fields) reuse a sample
+> younger than **30 min** (`BatteryMonitor::SAMPLE_MAX_AGE_MS`, the spacing the
+> critical-battery confirmation already required). Until 2026-10-27 every such
+> read took a new sample — a 500 ms busy-wait on KIM builds, 100 ms on SMD/LoRa —
+> about 4 000 times a day on a turtle profile. A `STATR` that returns `BATT_SOC` or
+> `BATT_VOLTAGE` uses a sample at most 10 s old; `SENSR` always takes a new one;
+> changing `LB_THRESHOLD` / `LB_CRITICAL_THRESH` takes one at the next refresh.
 
 | Key | Name | Description |
 |-----|------|-------------|

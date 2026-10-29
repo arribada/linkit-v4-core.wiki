@@ -449,8 +449,9 @@ inside a `SURFACING_BURST` phase-1, so it was unreachable in `LEGACY` /
 classifier is engaged. The hourly heartbeat then carries the most recent of the
 last GPS fix and the last Fastloc/degraded PVT, as the ordinary **SENSOR**
 packet (`build_sensor_packet`) — **no new frame type, no backend change**. The
-battery field is refreshed at send time, so the frame still reports live volts
-with a cached position. That position is held in RAM with its original
+battery field is refreshed at send time (from a sample at most 30 min old, see
+[Parameters — Battery](09-‐-Parameters.md#battery--system-status-read-only)), so the
+frame reports current volts with a cached position. That position is held in RAM with its original
 timestamp: the frame repeats a position the tag already transmitted. The cache
 is empty after a reboot, and the heartbeat is then a STATUS. While the GNSS
 keeps failing, moored heartbeats can alternate a GPS frame carrying the NO_FIX

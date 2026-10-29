@@ -45,7 +45,7 @@ Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nr
 ## A.2 SMD SPI specifics
 
 - **Module**: Arribada SMD (STM32WL co-MCU)
-- **Pins (LinkIt V4)**: nRF SPIM2 on P0.08 (SCK), P0.06 (MOSI), P0.07 (MISO), **chip-select on P0.09** — i.e. `GPIO_EXT_GPIO3/1/2/4`. P0.09 is also the camera rail enable (`CAM_PWR_EN`), so **an SMD SPI build cannot carry the camera** (`CAM_ENABLE`): the driver in `smd_sat_cmd_spi.cpp` owns that pin. Use KIM2 or SMD UART for a camera tag.
+- **Pins (LinkIt V4)**: nRF SPIM2 on P0.08 (SCK), P0.06 (MOSI), P0.07 (MISO), **chip-select on P0.09** — i.e. `GPIO_EXT_GPIO3/1/2/4`. P0.09 is also the rail enable of the BUTTON camera (`CAM_PWR_EN`, `CAM_CONTROL=BUTTON`), so **that camera cannot go on an SMD SPI build**: the driver in `smd_sat_cmd_spi.cpp` owns the pin, and CMake refuses the pairing. What the SPI transport frees is UARTE1, and that is this build's camera option: `CAM_CONTROL=UART`, the RunCam Device Protocol on P0.14 / P0.26 with the rail moved to P0.16 (see [09 — Parameters](09-‐-Parameters.md), Camera). The SMD's own UART must then no longer be wired to those two lines.
 - **Transport**: SPI 125 kHz, full-duplex 64-byte frames (binary protocol A+)
 - **Security**: A+ KMAC authentication with 128-bit AES seckey (`IDP13 ARGOS_SECKEY`)
 - **Modulation switching**: `smd_sat.cpp::switch_modulation()` — `set_radio_conf` (the SMD writes the RCONF to flash immediately) + `save_radio_conf` (no-op on the SMD, kept for KIM compatibility) + `load_kmac_profil(1)` to reload the MAC; deferred to the next power-on if the SMD is off
@@ -64,7 +64,7 @@ Both SMD transports implement the same abstract `SmdSatCmd` interface (`ports/nr
 - **Cmd layer**: [`smd_sat_cmd_at.hpp`](../../ports/nrf52840/core/hardware/smd_sat/smd_sat_cmd_at.hpp) instead of `smd_sat_cmd_spi.cpp`
 - **Same A+ KMAC semantics** as SMD SPI; same FAST/SAFE autofallback infrastructure (the driver-level FAST/SAFE delays in `smd_sat.cpp` are shared; the SPI-level delays such as inter-frame, retry and the 150 ms READ_SPIMAC_STATE delay do not apply, the AT layer uses its own per-command timeouts)
 - **Used on RSPB** (build script `build_rspb.sh`) and as an alternate LinkIt V4 build variant
-- **Leaves SPIM2 and P0.09 untouched**: `SmdSatCmdAt` is instantiated instead of `SmdSatCmdSpi`, and nothing else references `SPI_SATELLITE`. It is therefore the only SMD transport compatible with the camera option (`CAM_PWR_EN` on P0.09)
+- **Leaves SPIM2 and P0.09 untouched**: `SmdSatCmdAt` is instantiated instead of `SmdSatCmdSpi`, and nothing else references `SPI_SATELLITE`. It is therefore the SMD transport for the BUTTON camera (`CAM_PWR_EN` on P0.09). The UART camera cannot go here: this transport keeps UARTE1 for the module
 - **The cmd_delay / cmd cascade / opcode whitelist machinery is SPI-specific** — UART variant has different ones, less prone to the SPI cascade failure mode
 
 ## A.4 Cross-variant shared parameters
@@ -1513,7 +1513,9 @@ The receiver identifies a Fastloc packet by header = `010` AND packet size = 192
 
 - **MEASC12** (12 B): Most compact. Requires position hint. Compatible with sensor messages on Argos (93 bits remaining).
 - **MEAS20** (20 B): Autonomous (no position hint needed). Dedicated packet, no sensor data on Argos.
-- **MEAS50** (50 B): LoRa only. Highest accuracy. Automatically falls back to MEAS20 on Argos.
+- **MEAS50** (50 B): LoRa only. Highest accuracy.
+
+> **No cross-format substitution.** An earlier version of this page said MEAS50 "automatically falls back to MEAS20 on Argos". It does not, and has not since the strict format policy of 2026-06: the firmware transmits **only** the format `GNP46` selects, and if the receiver did not produce it this session nothing is sent (the log says `configured CloudLocate format N not available`). Since 2026-10 the driver does not even ask the receiver for the other formats — a single `CFG-MSGOUT` is written, for the configured one — so the ground segment will only ever see the format the operator set. Check that the CLS/processing account expects that one.
 
 ### Bit Layout — MEASC12 Format (LDK, 128 bits)
 
@@ -1524,7 +1526,7 @@ The receiver identifies a Fastloc packet by header = `010` AND packet size = 192
 | 5 | 96 | MEASC12 blob | 12 bytes opaque u-blox data |
 | 101 | 7 | Battery | `(voltage_mV - 2700) / 20` |
 | 108 | 1 | Low battery | 1 = below threshold |
-| 109 | 1 | **Time-present flag** | `1` = capture time follows. `0` = legacy frame, no time (decode as before) |
+| 109 | 1 | **Time-present flag** | `1` = capture time follows. `0` = no time — do not substitute the reception time (see the dating rule under MEAS20) |
 | 110 | 17 | **Seconds-of-day** | UTC seconds since midnight (0..86399) of the measurement capture, **only if flag=1**. Combine with the day from the Argos Doppler pass for the absolute instant. |
 | 127 | 1 | *(reserved)* | Zero-filled |
 
@@ -1541,13 +1543,30 @@ The receiver identifies a Fastloc packet by header = `010` AND packet size = 192
 | 5 | 160 | MEAS20 blob | 20 bytes opaque u-blox data |
 | 165 | 7 | Battery | |
 | 172 | 1 | Low battery | |
-| 173 | 1 | **Time-present flag** | `1` = capture age follows. `0` = legacy frame, no time |
-| 174 | 10 | **Capture age** | Seconds between capture and TX (0..1023, ~17 min), **only if flag=1**. Absolute instant = Argos reception time − age. MEAS20 uses **age** (not seconds-of-day) because only 11 bits fit before the CRC8 — the cloud already knows the reception time. |
+| 173 | 1 | **Time-present flag** | `1` = capture age follows, and it is trustworthy. `0` = **do not date this frame** (see the dating rule below) |
+| 174 | 10 | **Capture age** | Seconds between capture and TX, **only if flag=1**. Range **0..1022** since 2026-10 — 1023 is never emitted. Absolute instant = Argos reception time − age. MEAS20 uses **age** (not seconds-of-day) because only 11 bits fit before the CRC8 — the cloud already knows the reception time, and an age is immune to the tag's absolute clock error. |
 | **184** | **8** | **CRC8** | LDA2 CRC8 over bits 0..183 |
 
 **Total: 192 bits / 24 bytes (LDA2)**.
 
 > **Backward compatibility (2026-06):** bit 173 was always 0 in legacy frames (zero-padding before CRC8). Decoders read it: `0` → no time (legacy); `1` → 10-bit age.
+
+### Dating rule (changed 2026-10 — read before resolving any frame)
+
+**`flag = 0` means "this frame cannot be dated", not "this frame is old firmware".** Until 2026-10 the flag was set whenever the tag happened to hold a non-zero clock, and the age field was then clamped into range. Two situations produced a confident-looking wrong answer:
+
+- the clock went **backwards** between capture and transmission — a reset restores `LAST_KNOWN_RTC`, which the flash-write cadence can place up to half an hour in the past, while the blob survives in the depth pile. The clamp encoded age `0`, i.e. "captured just now";
+- the age **exceeded** 1023 s — a surfacing burst re-sending a cached snapshot reaches that in seventeen minutes. Saturation encoded "captured 1023 s ago" for a blob that could be hours old.
+
+Since 2026-10 the firmware withholds the flag in both cases, and the Argos live path drops the CloudLocate frame entirely in both (the burst sends a Doppler ping instead): on Argos an undated blob is also an unresolvable one. Consequences for the ground segment:
+
+1. **Never substitute the reception time for a missing age.** On `flag = 0`, either discard the frame or resolve it as undated and mark the result as such. A wrong `DateTime` does not produce an error from the resolution service — it produces a position, in the wrong place, indistinguishable from a good one.
+2. **An age of exactly 1023 identifies pre-2026-10 firmware.** Frames archived before this change may carry it, and their true age is unbounded; treat them as undated.
+3. `flag = 1` now carries a positive assertion: the age was measured across an unbroken clock epoch and fits the field exactly.
+
+The same reasoning does **not** apply to MEASC12, whose seconds-of-day field carries the tag's absolute clock error by construction (there is no second reading to difference it against). That is the main reason MEAS20 is the format of choice on Argos.
+
+> ⚠️ **The "Cloud Resolution" block below is UNVERIFIED** and is known to be wrong in at least two respects: it tells the caller to send the raw reception time as `DateTime`, which contradicts the dating rule above (the age must be subtracted), and its endpoint, field names and authentication have never been checked against u-blox's published CloudLocate API. Do not implement a ground-side resolver from it without confirming the current API contract with u-blox first.
 
 The MEASC12 variant (LDK, 128 bits) does **not** carry a firmware CRC — the SMD/KIM2 module adds its own.
 
