@@ -971,23 +971,26 @@ oldest in-window entry rolls out (`oldest + WINDOW_S`).
 
 # Hauled vs At-Sea Mode (Plan 1 step 3)
 
-Auto-detects hauled-out animals based on continuous UW idle time. When
+Auto-detects hauled-out animals from how long they have been continuously dry,
+counted from their last surfacing (a long dive is not a dry spell). When
 engaged, substitutes a narrow set of communication-side params (Argos mode,
 TX interval, GNSS enable, GNSS strategy) — clones the LOW_BATTERY override
 pattern. Priority cascade: **LOW_BATTERY > HAULED > OUT_OF_ZONE > NORMAL**.
 
 Detection logic:
-- AT_SEA → HAULED: `(now - last_uw_event_rtc) > HAULED_IDLE_THRESHOLD_H × 3600`
+- AT_SEA → HAULED: dry now, and `(now - dry_since_rtc) > HAULED_IDLE_THRESHOLD_H × 3600`,
+  `dry_since_rtc` being the last surfacing. A tag never seen in the water stays AT_SEA.
 - HAULED → AT_SEA: `HAULED_RETURN_EVENTS` consecutive dive events (hysteresis)
 
-State (in-hauled flag + counters) persists in `.noinit` RAM with CRC16. Cold
-boot conservatively resets to AT_SEA — the device waits for evidence before
-substituting battery-saving params.
+State (in-hauled flag, counters, stamps) persists in `.noinit` RAM with CRC16 and a
+layout tag. After a reset HAULED cannot engage until the SWS detector has reported
+again (it does at its start). Cold boot conservatively resets to AT_SEA — the device
+waits for evidence before substituting battery-saving params.
 
 | Key | Name | Default | Description |
 |-----|------|---------|-------------|
 | HMP00 | HAULED_DETECT_EN | false | Master enable. |
-| HMP01 | HAULED_IDLE_THRESHOLD_H | 24 | Hours dry before declaring HAULED. |
+| HMP01 | HAULED_IDLE_THRESHOLD_H | 24 | Hours continuously dry, since the last surfacing, before declaring HAULED. |
 | HMP02 | HAULED_RETURN_EVENTS | 3 | Consecutive dives to return AT_SEA. |
 | HMP10 | HAULED_ARGOS_MODE | LEGACY | Override `ARGOS_MODE` while hauled (uses same encoding as `ARP01`). **Restricted in `49687eec`** to `{LEGACY, DUTY_CYCLE, DOPPLER, PASS_PRED}` — SURFACING_BURST is silently auto-promoted to LEGACY at config read for legacy persisted configs; DTE PARMW rejects value 5. |
 | HMP11 | HAULED_TR_NOM | 7200 | Override `TR_NOM` (TX interval, seconds) while hauled. |

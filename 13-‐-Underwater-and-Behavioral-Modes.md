@@ -555,10 +555,10 @@ HAULED engages **only after at-sea detection has been failing for hours**, and *
 ```
                    ┌─────────────────────────┐
                    │       AT_SEA            │   (default at boot)
-                   │  last_uw_event_rtc=now  │
+                   │  dry_since=surfacing    │
                    └────────────┬────────────┘
                                 │
-                          (no UW for HAULED_IDLE_THRESHOLD_H hours)
+                          (dry HAULED_IDLE_THRESHOLD_H hours since the last surfacing)
                                 ▼
                    ┌─────────────────────────┐
                    │       HAULED            │   (engaged)
@@ -574,14 +574,25 @@ HAULED engages **only after at-sea detection has been failing for hours**, and *
 
 ### Engagement (AT_SEA → HAULED)
 
-In `evaluate()`:
-- If `now − last_uw_event_rtc ≥ HAULED_IDLE_THRESHOLD_H × 3600` AND `HAULED_DETECT_EN=true`:
-  - Set `in_hauled=1`, reset `uw_events_since_hauled=0`, persist (noinit + CRC16), log INFO
+In `evaluate()`, with `HAULED_DETECT_EN=true`, all of:
+- **Dry now.** `on_underwater_event(false)` stamps `dry_since_rtc` at the surfacing and
+  `on_underwater_event(true)` clears it, so a long dive is never dry time. Until 2026-10 the
+  count started at the last *dive*: a dive longer than HMP01 (a turtle resting on the
+  bottom) engaged HAULED by its surfacing at the latest. A repeated dry report (detector
+  restart, reboot) keeps the start of the spell.
+- **In the water at least once** (`last_uw_event_rtc ≠ 0`): a tag on a desk stays AT_SEA.
+- **The detector has reported since the last reset.** A dry spell restored from `.noinit`
+  alone engages nothing; the SWS detector reports its state at its start, and the spell
+  then resumes from its original start (a dive ends it instead).
+- `now − dry_since_rtc > HAULED_IDLE_THRESHOLD_H × 3600` (strictly).
+
+Then: set `in_hauled=1`, reset `uw_events_since_hauled=0`, persist (noinit + CRC16), log INFO.
 
 ### Disengagement (HAULED → AT_SEA)
 
 In `on_underwater_event()`:
 - If `in_hauled=1`: increment `uw_events_since_hauled`. If `≥ HAULED_RETURN_EVENTS` (default 3): reset, persist, log.
+  Surfacings between the dives neither count nor reset the counter.
 
 The 3-event return threshold is intentional: a single spurious UW event (humidity, fog, false trigger) should NOT take the device back to AT_SEA.
 
@@ -606,7 +617,7 @@ Each mode can override `ArgosConfig` and `GNSSConfig`. For HAULED, only a subset
 | Key | Name | Type | Default | Range | Meaning |
 |---|---|---|---|---|---|
 | **HMP00** | `HAULED_DETECT_EN` | BOOL | `false` | 0/1 | Master enable (off by default) |
-| **HMP01** | `HAULED_IDLE_THRESHOLD_H` | UINT | 24 | 1–8760 | Hours of no UW before engaging |
+| **HMP01** | `HAULED_IDLE_THRESHOLD_H` | UINT | 24 | 1–8760 | Hours continuously dry, since the last surfacing, before engaging |
 | **HMP02** | `HAULED_RETURN_EVENTS` | UINT | 3 | 1–10 | Consecutive UW events to disengage |
 | **HMP10** | `HAULED_ARGOS_MODE` | ENUM | 2 (LEGACY) | **0–4** | Argos mode override. SURFACING_BURST not allowed (auto-promoted to LEGACY at config read for legacy persisted configs; DTE PARMW rejects value 5). Allowed: LEGACY, DUTY_CYCLE, DOPPLER, PASS_PREDICTION. |
 | **HMP11** | `HAULED_TR_NOM` | UINT | 7200 | 60–86400 | TX interval override (s). Applies to LEGACY/DUTY_CYCLE/DOPPLER. |
@@ -662,45 +673,56 @@ HMP00=true, HMP01=24, HMP02=3, HMP10=2, HMP11=7200, HMP12=true, HMP13=1 (REUSE_L
 
 ## E.5 RTC robustness
 
-HAULED relies on `last_uw_event_rtc` and current RTC. Two robustness paths:
+HAULED relies on `dry_since_rtc` (start of the current dry spell), `last_uw_event_rtc` (last dive) and the current RTC. Two robustness paths:
 
 ### Virtual RTC fallback (Plan 1 prerequisite)
 
-Works with the [virtual RTC fallback](10-‐-GPS-Guide.md#e3-virtual-rtc-fallback). Even if GNSS has never fixed and `rtc->gettime()` returns `1 + uptime_seconds`, the relative-time delta `now − last_uw_event_rtc` remains meaningful.
+Works with the [virtual RTC fallback](10-‐-GPS-Guide.md#e3-virtual-rtc-fallback). Even if GNSS has never fixed and `rtc->gettime()` returns `1 + uptime_seconds`, the relative-time delta `now − dry_since_rtc` remains meaningful.
 
 ### RTC rollback handling (M1b)
 
-If `now < last_uw_event_rtc` (e.g. WDT reset + virtual RTC re-initializes to `1` while noinit retains `last_uw_event_rtc = 3600`):
+If `now` is earlier than either stamp (e.g. WDT reset + virtual RTC re-initializes to `1` while noinit retains `dry_since_rtc = 3600`):
 
 **Before**: blind `return` — froze the HAULED state machine for the rest of the boot session.
 
-**After (M1b)**: re-baseline `last_uw_event_rtc = now`. Time count restarts from the new RTC frame, but `in_hauled` is preserved. After HMP01 hours from this point, HAULED can re-engage normally.
+**After (M1b)**: every stamp later than `now` is re-baselined to `now`
+(`rebaseline_after_rtc_rollback()`). The dry time restarts from the new RTC frame, but
+`in_hauled` is preserved. After HMP01 hours from this point, HAULED can re-engage normally.
 
 ```cpp
-if (now < s_noinit.last_uw_event_rtc) {
-    DEBUG_WARN("HauledModeService: RTC rollback detected — re-baselining");
-    s_noinit.last_uw_event_rtc = now;
-    persist();
-}
+if (now < s_noinit.last_uw_event_rtc) s_noinit.last_uw_event_rtc = now;
+if (now < s_noinit.dry_since_rtc) s_noinit.dry_since_rtc = now;
+s_noinit.crc = noinit_crc();
 ```
 
 ### K+L hooks — virtual→real RTC sync
 
 When `m10qasync.cpp::on_fix` transitions virtual RTC → real RTC, it calls `HauledModeService::reset_for_rtc_sync()` and `RateLimiter::reset_for_rtc_sync()`. Without these, noinit timestamps stamped in virtual epoch (~uptime seconds) would appear billions of seconds in the past after the jump to real UTC.
 
+`reset_for_rtc_sync()` moves the **non-zero** stamps to the new `now`; a zero stamp stays
+zero ("never in the water", "not dry"). Until 2026-10 it set `last_uw_event_rtc = now`
+even at zero, so a tag that had never been in the water engaged HAULED HMP01 hours after
+its first GNSS fix.
+
 ## E.6 Noinit state
 
 ```cpp
-struct HauledModeNoinit {
-    std::time_t last_uw_event_rtc;
+struct HauledNoinit {
+    std::time_t last_uw_event_rtc;  // last dive; 0 = never in the water
+    std::time_t dry_since_rtc;      // start of the current dry spell; 0 = in the water or unknown
     uint8_t     in_hauled;          // 0 = AT_SEA, 1 = HAULED
     uint8_t     uw_events_since_hauled;
-    uint8_t     _pad[2];
-    uint16_t    crc;
+    uint16_t    layout;             // 0x4802 ('H', layout 2)
+    uint16_t    reserved;           // zero; no padding anywhere
+    uint16_t    crc;                // CRC16 of every byte before it
 };
 ```
 
-Survives WDT reset, lost on power-off (clean restart from AT_SEA at next cold boot). CRC mismatch → struct zeroed, AT_SEA from boot.
+Survives WDT reset, lost on power-off (clean restart from AT_SEA at next cold boot). CRC
+mismatch → struct zeroed, AT_SEA from boot. So does a layout mismatch: the image an older
+firmware left behind (an OTA) is never read as the current one, even with a valid CRC of
+its own. A stamp absurdly far ahead of the clock (by more than ~130 years) is discarded
+the same way.
 
 ### HAULED Mode State Transitions
 
@@ -708,12 +730,12 @@ Survives WDT reset, lost on power-off (clean restart from AT_SEA at next cold bo
 stateDiagram-v2
     [*] --> AT_SEA: Cold boot
     
-    AT_SEA --> HAULED: No UW event for<br/>HAULED_IDLE_THRESHOLD_H hours<br/>(HMP01, HMP00=1)
+    AT_SEA --> HAULED: Dry for<br/>HAULED_IDLE_THRESHOLD_H hours<br/>since the last surfacing<br/>(HMP01, HMP00=1)
     
     HAULED --> AT_SEA: HAULED_RETURN_EVENTS<br/>consecutive dive events<br/>(HMP02, default=3)
     
     note right of AT_SEA
-        last_uw_event_rtc = now
+        dry_since_rtc = last surfacing (0 underwater)
         uw_events_since_hauled = 0
         Base TX cadence active
         Entry: boot or 3+ dives
@@ -778,7 +800,7 @@ tag on low battery is never also HAULED, and a HAULED tag is never also MOORED.
 - Magnet → ConfigurationState → DTE → `PARMW HMP00 0` (disables detection, exits HAULED) OR factory reset
 - Boot-fail counter does NOT help — stuck HAULED is not a crash, just degraded
 
-**Pre-deploy bench test recommended** (biology team): submerge SWS electrode, check UW=true emission. SWS dead-on-arrival deployment appears hauled from day-1.
+**Pre-deploy bench test recommended** (biology team): submerge SWS electrode, check UW=true emission. An SWS dead on arrival never reports a dive, so the tag stays AT_SEA at the base cadence; until 2026-10 the GNSS clock sync faked one (see E.5) and the tag went HAULED HMP01 hours after its first fix.
 
 ---
 
