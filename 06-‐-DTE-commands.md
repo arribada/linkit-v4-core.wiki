@@ -560,7 +560,7 @@ Manage SMD module firmware updates over the compiled SMD transport (SPI by defau
 | ENTER | 0 | Enter DFU (bootloader) mode |
 | EXIT | 1 | Exit DFU mode |
 | STATUS | 2 | Query DFU mode state |
-| UPDATE | 3 | Trigger firmware update |
+| UPDATE | 3 | Not implemented: answers `status=1` (the update goes through OTA) |
 | INFO | 4 | Get bootloader info (DFU mode only) |
 | VERSION | 5 | Get firmware version (app mode only) |
 
@@ -571,7 +571,11 @@ $SMDDFU#001;5\r
 
 Response: `status` (0=OK), `dfu_mode` (0/1), `progress` (0-100%), `info` (text).
 
-## SMDTST -- SMD SPI Test
+The firmware update itself is not an SMDDFU action: it goes through an OTA file transfer (see [Programming §2.2](04-%E2%80%90-Programming#22---via-dfu-no-j-link-required), and its rule: no power cut during an update).
+
+- `VERSION` (5) is the check after an update. An empty or failing answer means the module did not come back to its application.
+- `ENTER` (0) puts the module in its bootloader: no Argos transmission until it leaves it. Use it for diagnostics (`INFO`), not to update.
+- `EXIT` (1) asks the bootloader to jump to the application. The bootloader refuses unless it has just verified a new image, and the LinkIt answers `status=0` all the same. An application left intact restarts at the module's next reset: the next Argos session resets it, a power cycle does too.
 
 Run full SPI diagnostic against the SMD module.
 

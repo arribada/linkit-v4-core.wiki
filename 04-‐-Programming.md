@@ -134,23 +134,43 @@ STM32_Programmer_CLI -c port=SWD -w <smd_firmware.hex> -v -rst
 
 The SMD firmware can also be updated through the LinkIt Core, which forwards the firmware to the SMD module over SPI or UART. This does not require a J-Link probe.
 
+> ⚠️ **Do not cut the power during an SMD update.** The update erases the module's application before it writes the new one. With the SMD bootloader of every module flashed so far, a power cut, a reset or a battery swap between that erase and the end of the update leaves the STM32WL with nothing to boot: it starts on its ST ROM and answers on SPI neither as an application nor as a bootloader. Only an SWD flash (§2.1) brings it back (bench, 2026-10-30). Keep the device powered and within BLE range until the result arrives. The bootloader of 2026-10-30 (trampoline in page 0) removes this risk: after such a cut it starts in its bootloader, and sending the image again recovers the module (bench, 2026-10-31). Both bootloaders report version 1.0.0, so tools treat every module as the old one.
+
+**Which LinkIt firmware.** Use a firmware built after 2026-10-31. Among released ones, only v4.0.6 to v4.0.9 update the module (over SPI).
+- UART: released firmwares speak a protocol the SMD bootloader does not; the update fails at entry (error 9), nothing erased.
+- SPI: v4.1.0 to v4.2.0 run the update at 2 MHz, too fast for the SMD bootloader (a software-polled SPI slave); it fails in the middle of the writes, **after the erase** (3 attempts out of 3 on the bench). v4.0.6 to v4.0.9 ran the whole SMD link at 125 kHz, and their update worked; `37f5d397` (v4.1.0) moved the link to 2 MHz. Fixed firmwares run the whole SPI update at 125 kHz (3 out of 3) and keep 2 MHz for the application. On a LinkIt at 2 MHz, update the LinkIt first (its own BLE update works on every version), then the module.
+
+**Which transport.** Two settings must agree: how the LinkIt firmware is built (`SMD_UART=ON` → UART, otherwise SPI) and the variant of the module's application, written in its build string (`…_Pa_Uart,…` or `…_Pa_Spi,…`). The application answers its own transport only: a SPI LinkIt never reaches a UART application (error 9, nothing erased). From v4.1.0 the LinkIt refuses the file id of the other transport (`3` UART, `4` SPI) before any byte is sent; v4.0.x takes both, over SPI. Sending an image of the other variant switches the module to that transport: then flash a LinkIt firmware built for it (bench, 2026-10-31, both ways).
+
+**How long.** About 3 min 20 s over UART (9 600 baud) and 1 min over SPI (125 kHz) for a 75 KB image, after the BLE transfer (about 45 s).
+
+**Which file.** Send the application image, `*_dfu.bin` (204 800 bytes at most, it starts at `0x08000000`). `*_full.bin` and `*.hex` also contain the bootloader: they are for SWD only.
+
+**Image header.** pylinkit-v4 and the Device Config Tool send `[size:4B BE][CRC:4B BE][image]`, the CRC being **CRC-32/MPEG-2** (polynomial `0x04C11DB7`, initial value `0xFFFFFFFF`, no reflection, no final XOR; `0x0376E6E7` for `123456789`). The LinkIt does not check it: every firmware since v4.0.0 hands it to the SMD bootloader, which compares it at the end of the update. A zlib CRC (`binascii.crc32`) fails every update, after the erase. Do not pad the image: the bootloader pads the last double-word itself and computes its CRC over the bytes it received.
+
+**After the update.** The LinkIt reports success once the bootloader has verified the image. Every firmware to date also reports success when the module's application then fails to answer: the version in the result is empty (expected after a variant switch). Check with `$SMDDFU#001;5`. Its version (`v1.0.0` on every SMD build to date) does not tell builds apart: the build string does, in the `FW` line of `$SMDTST` on UART (read-only there; on SPI, `SMDTST` transmits).
+
+**If the update fails.** Keep the device powered and connected, and send the same image again right away: from v4.1.0, the LinkIt recognises a module left in its bootloader and starts over from the erase, without touching its supply. Until then, run no other SMD command (version, SPI test, credentials, test transmission): on the current firmware they power the module down when they finish, and that cut loses it. Do not disconnect either: back in operation, the LinkIt power-cycles the module at its next Argos session. Do not try to recover with `ENTER`/`EXIT` (see [SMDDFU](06-%E2%80%90-DTE-commands#smddfu----smd-satellite-dfu)).
+
+**If no result arrives.** A 204 800-byte image takes about two and a half minutes to apply after the transfer. Wait without cutting the power or sending anything: a new transfer started while the LinkIt is still applying the previous one can break it.
+
 ### Using pylinkit (CLI)
 
 The device must be powered on and discoverable via BLE (see `pylinkit --scan`).
 
 ```bash
- DFU via SPI (recommended)
-pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware.bin> --smdfw_mode spi
+# Transport taken from the image variant (_Uart / _Spi)
+pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware_dfu.bin>
 
- DFU via UART
-pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <smd_firmware.bin> --smdfw_mode uart
+# Switch the module to the other transport (then flash the matching LinkIt firmware)
+pylinkit --device xx:xx:xx:xx:xx:xx --smdfw <other_variant_dfu.bin> --smdfw_mode spi --smdfw_switch_variant
 ```
 
-The SPI DFU process can take up to 3 minutes. pylinkit will wait for the device to confirm completion.
+pylinkit (from 2026-10-31) checks the image before sending it (size, stack and reset vector, as the bootloader does), refuses an image of the other variant unless `--smdfw_switch_variant` is given, shows the warnings and asks for confirmation (`--yes` to skip it), then waits for the result on both transports. If the LinkIt refuses the file, nothing reached the module.
 
-### Using the LinkIt GUI Tool
+### Using the Device Config Tool
 
-The graphical interface supports SMD firmware updates with visual progress tracking. Select the SMD firmware binary and the DFU mode (SPI or UART).
+The Device Config Tool (<https://devices.arribada.org>) updates the SMD firmware from its Firmware panel, over BLE only, with a progress indicator. Its UART support (`fileId=3`) is being added; until then it sends SPI (`fileId=4`), which a UART LinkIt refuses without touching the module.
 
 ### Using DTE Commands (Manual)
 
