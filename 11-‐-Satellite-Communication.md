@@ -14,6 +14,7 @@ Consolidated reference for the Argos satellite communication subsystem: hardware
 - [Part D — SMD timing FAST/SAFE autofallback](#part-d--smd-timing-fastsafe-autofallback-smd-only)
 - [Part E — Override modes (Low battery, Zone, HAULED)](#part-e--override-modes-low-battery-zone-hauled)
 - [Part F — Message formats (bit layouts)](#part-f--message-formats-bit-layouts)
+  - [F.17 Operator decoding guide: turtle profile (SURFACING_BURST + CloudLocate + DX1)](#f17-operator-decoding-guide-turtle-profile)
 - [Part G — Depth pile aggregation](#part-g--depth-pile-aggregation)
 - [Part H — Decision tree: which mode to use](#part-h--decision-tree-which-mode-to-use)
 - [Part I — Implementation reference (file pointers)](#part-i--implementation-reference)
@@ -234,7 +235,7 @@ PASS_PREDICTION with no satellite pass found (or no known position) goes **silen
 
 `SURFACING_BURST` keeps its own progressive cascade (CloudLocate → degraded fastloc → cached position → Doppler) and `HAULED` keeps `HAULED_GNSS_STRAT` (HMP13) — both unchanged.
 
-**Dates.** A [Long packet](#f4--long-packet-gnss-multi-fix) carries up to 3 positions with a single base timestamp + `delta_time_loc`; decoders date them on the uniform grid `date(GPS[N]) = base − N × delta_time_loc`. The `0xFF` fillers preserve that grid for GPS cycles that RUN and fail. Cycles that never run (underwater gate, GPS cooldown, NTRY backoff) leave undated gaps — same limitation as v3.
+**Dates.** A [Long packet](#f4-long-packet-gnss-multi-fix) carries up to 3 positions with a single base timestamp + `delta_time_loc`; decoders date them on the uniform grid `date(GPS[N]) = base − N × delta_time_loc`. The `0xFF` fillers preserve that grid for GPS cycles that RUN and fail. Cycles that never run (underwater gate, GPS cooldown, NTRY backoff) leave undated gaps: same limitation as v3.
 
 > **History.** The configurable no-fix policy (`ARGOS_TX_NO_FIX_POLICY`/ARP36 + `ARGOS_LAST_KNOWN_MAX_AGE_S`/ARP37) and the "v2 skip fields" packet extension existed only 2026-06 → 2026-07 and were removed; slots 223/224 are reserved again.
 
@@ -1015,30 +1016,43 @@ All packets are packed **MSB-first** (big endian) using variable-length bit fiel
 
 ## F.1 Message type IDs (3-bit header)
 
-All packets use a **3-bit type header** as the first field (MSB). The receiver uses this header + packet size to identify the message type.
+Every frame starts with a **3-bit type header** (MSB first), except the **Doppler family**, whose whole first byte is `0x00`. A GNSS frame can never start with `0x00`: its header `000` is followed by the day of month, which is 1 to 31. The receiver identifies a frame from byte 0, the header and the payload size. A ready-made identification tree and decoder are in [F.17](#f17-operator-decoding-guide-turtle-profile).
 
-| Type ID | Binary | Name | Modulation | Max Bits | When Used |
+| Type ID | First bits | Name | Modulation | Bits | When Used |
 |---|---|---|---|---|---|
-| 0 | `000` | [GNSS Short](#f3--short-packet-gnss-single-fix) | LDK | 96 | Single GPS fix + heading + altitude |
-| 0 | `000` | [GNSS Long](#f4--long-packet-gnss-multi-fix) | LDA2 | 192 | Multi-fix GPS pile (header shared with Short, disambiguated by 24 B vs 12 B size) |
-| 1 | `001` | [Sensor](#f5--sensor-packet-gnss--sensors) | LDA2 | 192 | GPS + environmental sensors (LinkIt generic) |
-| 2 | `010` | [Fastloc](#f7--fastloc-packet-degraded-gnss) | LDA2 | 192 | Degraded GPS fix + quality metadata (`GNP45=1`) |
-| 3 | `011` | [Doppler](#f6--doppler-packet-no-gnss) | VLDA4 | 24 | No GPS, battery only |
-| 4 | `100` | [RSPB Long](#f9--rspb-long-packet-bird-tracker) | LDA2 | 192 | RSPB: GPS + all sensors + AXL XYZ + mortality |
-| 5 | `101` | [RSPB Short](#f10--rspb-short-packet-bird-tracker-compact) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
-| 6 | `110` | [RSPB Doppler](#f11--rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
-| 7 | `111` | [CloudLocate](#f8--cloudlocate-packet-raw-gnss-measurements) | LDK/LDA2 | 128/192 | Raw GNSS measurement blob for cloud positioning (`GNP45=2`) |
-| 1 | `001` | [Woodbuoy, temperature](#f16--woodbuoy-sensor-packet-cls) | LDK | 128 | CLS woodbuoy (`WOODBUOY_SENSOR_MSG`): same header as Sensor, told apart by its size (16 B, not 24 B) |
-| 5 | `101` | [Woodbuoy, temperature + barometer](#f16--woodbuoy-sensor-packet-cls) | LDK | 128 | CLS woodbuoy: **same header and size as RSPB Short** — only the beacon's product tells them apart |
+| none | byte 0 = `0x00`, VER = `00` | [Doppler, legacy](#f6a-legacy-doppler) | any | 24 | No GPS, battery only |
+| none | byte 0 = `0x00`, VER = `01`, EXT = `0` | [DX1 Doppler](#f6b-dx1-doppler-turtle-extension) | any | 24 / 32 / 128 | Turtle: dive summary + SWS health inside the Doppler (v4.2.1+, `DIVE_INFO_MESSAGE` build) |
+| none | byte 0 = `0x00`, VER = `01`, EXT = `1` | [DX1 dive frame](#f6c-dx1-dive-frame) | LDA2 | 192 | Turtle: last 5 dives + 24 h dry timeline, at most once per surfacing and per 2 h |
+| 0 | `000` | [GNSS Short](#f3-short-packet-gnss-single-fix) | LDK or LDA2 | 96 | Single GPS fix + heading + altitude |
+| 0 | `000` | [GNSS Long](#f4-long-packet-gnss-multi-fix) | LDA2 | 192 | Multi-fix GPS pile (header shared with Short, told apart by size: 24 B, Short is 12 or 16 B) |
+| 1 | `001` | [Sensor](#f5-sensor-packet-gnss--sensors) | LDA2 | 192 | GPS + environmental sensors (LinkIt generic) |
+| 2 | `010` | [Fastloc](#f7-fastloc-packet-degraded-gnss) | LDA2 | 192 | Degraded GPS fix + quality metadata (`GNP45=1`) |
+| 3 | `011` | *(unused)* | | | Earlier versions of this page listed the Doppler here. It was never sent with this header: see the first row |
+| 4 | `100` | [RSPB Long](#f9-rspb-long-packet-bird-tracker) | LDA2 | 192 | RSPB: GPS + all sensors + AXL XYZ + mortality |
+| 5 | `101` | [RSPB Short](#f10-rspb-short-packet-bird-tracker-compact) | LDK | 122 | RSPB: GPS + compact sensors + mortality |
+| 6 | `110` | [RSPB Doppler](#f11-rspb-doppler-packet) | VLDA4 | 24 | RSPB: battery SOC + activity + mortality |
+| 7 | `111` | [CloudLocate](#f8-cloudlocate-packet-raw-gnss-measurements) | LDK/LDA2 | 128/192 | Raw GNSS measurement blob for cloud positioning (`GNP45=2`) |
+| 1 | `001` | [Woodbuoy, temperature](#f16-woodbuoy-sensor-packet-cls) | LDK | 128 | CLS woodbuoy (`WOODBUOY_SENSOR_MSG`): same header as Sensor, told apart by its size (16 B, not 24 B) |
+| 5 | `101` | [Woodbuoy, temperature + barometer](#f16-woodbuoy-sensor-packet-cls) | LDK | 128 | CLS woodbuoy: **same header and size as RSPB Short**: only the beacon's product tells them apart |
 
-**Modulation sizes**: VLDA4 = 24 bits (3 bytes), LDK = 128 bits (16 bytes), LDA2 = 192 bits (24 bytes).
+**Sizes on air.** The module pads every frame to its modulation, and KIM2 and SMD pad the same way: an LDK frame is always 16 B, an LDA2 frame is rounded up to a multiple of 4 B (4 to 24 B), a VLDA4 frame is 3 B. The same frame therefore reaches the ground with different lengths:
 
-When **adaptive modulation** (`ARP54=true`) is enabled, the firmware auto-selects modulation based on packet type. Otherwise, LDA2 is used for all packets.
+| Frame | VLDA4 | LDA2 | LDK |
+|---|---|---|---|
+| Doppler, legacy (24 bits) | 3 B | 4 B (1 zero byte) | 16 B (13 zero bytes) |
+| DX1 Doppler | 3 B (head) | 4 B (head + CRC) | 16 B (head + CRC + behaviour block) |
+| GNSS Short (96 bits) | does not fit | 12 B | 16 B (4 zero bytes) |
+| CloudLocate MEASC12 (128 bits) | does not fit | 16 B | 16 B |
+| GNSS Long, Sensor, Fastloc, CloudLocate MEAS20, DX1 dive frame | does not fit | 24 B | does not fit |
+
+When **adaptive modulation** (`ARP54=1`) is enabled, the firmware picks the modulation per frame. With it off (the default, and the turtle templates) every frame goes out on the modulation of the master RCONF (`IDP14`). A frame the master cannot carry is either escalated to LDA2 (GNSS Short/Long, Fastloc) or gives its slot to a smaller frame (CloudLocate MEAS20 and the dive frame on an LDK master: Doppler or cached position instead).
 
 ## F.2 Error correction & CRC
 
 - **LDK and VLDA4** modulations: CRC8 and BCH FEC are added by the satellite module (SMD or KIM2). The firmware payload is the raw user data only.
-- **LDA2** modulation: the satellite module does **not** add CRC on air. To detect corruption, the firmware embeds a **CRC8 in byte 23** (last byte of every 192-bit LDA2 frame). CRC computed by `CRC8::checksum` over bits 0..183 (bytes 0..22) — Argos-specific CRC8 with polynomial equivalent `0x1070 << 3` (= `0x8380`), init `0`, calculated bit-by-bit MSB-first. All five LDA2 message types carry this byte-23 CRC: Long, Sensor, Fastloc, RSPB Long, and CloudLocate MEAS20. Receivers MUST verify CRC8 and discard invalid frames.
+- **LDA2** modulation: the satellite module does **not** add CRC on air. To detect corruption, the firmware embeds a **CRC8 in byte 23** (last byte of every 192-bit LDA2 frame). CRC computed by `CRC8::checksum` over bits 0..183 (bytes 0..22): Argos-specific CRC8 with polynomial equivalent `0x1070 << 3` (= `0x8380`), init `0`, calculated bit-by-bit MSB-first (check value: `"123456789"` gives `0xF4`). The six 24-byte LDA2 frames carry this byte-23 CRC: Long, Sensor, Fastloc, RSPB Long, CloudLocate MEAS20 and the DX1 dive frame. Receivers MUST verify CRC8 and discard invalid frames.
+- **DX1 head CRC**: the DX1 Doppler (4 B and 16 B views) and the DX1 dive frame also carry the same CRC8 computed over bytes 0..2 only, in byte 3. The 3-byte VLDA4 view has no room for it.
+- **No firmware CRC**: GNSS Short and CloudLocate MEASC12 rely on the module. On an LDA2 master they go out with no CRC at all, so corruption cannot be detected on those two.
 
 ```python
 def lda2_crc8(payload23: bytes) -> int:
@@ -1059,7 +1073,7 @@ def verify_lda2(frame24: bytes) -> bool:
 
 ## F.3 Short Packet (GNSS Single Fix)
 
-**Type ID: 0 (`000`). 96 bits / 12 bytes (LDK modulation).** Used when `ARGOS_DEPTH_PILE=1` or only one fix is available. Header `000` shared with Long Packet — receivers disambiguate by frame size (12 B LDK = Short, 24 B LDA2 = Long).
+**Type ID: 0 (`000`). 96 bits: 12 B on LDA2, 16 B on LDK (4 zero bytes).** Used when `ARGOS_DEPTH_PILE=1` or only one fix is available. Header `000` shared with Long Packet: receivers disambiguate by frame size (12 or 16 B = Short, 24 B = Long). Byte 0 is never `0x00` (the day is 1 to 31), which tells a 16-byte Short from a 16-byte Doppler.
 
 ### Bit Layout
 
@@ -1069,8 +1083,8 @@ def verify_lda2(frame24: bytes) -> bool:
 | 3 | 5 | Day | Day of month (1-31) |
 | 8 | 5 | Hour | Hour (0-23) |
 | 13 | 6 | Minute | Minute (0-59) |
-| 19 | 21 | Latitude | See [GPS Encoding](#f13--gps-coordinate-encoding) |
-| 40 | 22 | Longitude | See [GPS Encoding](#f13--gps-coordinate-encoding) |
+| 19 | 21 | Latitude | See [GPS Encoding](#f13-gps-coordinate-encoding) |
+| 40 | 22 | Longitude | See [GPS Encoding](#f13-gps-coordinate-encoding) |
 | 62 | 7 | Speed | `(ground_speed_m_s * 3600) / 2000000` |
 | 69 | 1 | Out-of-zone | 1 = device outside geofence |
 | 70 | 8 | Heading | `heading_degrees / 1.42` |
@@ -1444,18 +1458,127 @@ def decode_longitude(raw):
     return raw / 10000.0
 ```
 
-## F.6 Doppler Packet (No GNSS)
+## F.6 Doppler family (no GNSS)
 
-**Type ID: 3 (`011`). 24 bits / 3 bytes (VLDA4).** Minimal packet with battery info only. Used in SURFACING_BURST before GPS fix, DOPPLER mode (`ARP01=4`), or Low battery mode with `LB_GNSS_EN=0`.
+The position-less frames. Used in SURFACING_BURST before a GPS fix (ping #1 always, and pings #2+ when nothing else applies), in the presence heartbeat after a burst, in DOPPLER mode (`ARP01=4`), and in Low battery mode with `LB_GNSS_EN=0`. The ground segment computes a Doppler position from the reception instants alone, whatever the payload.
+
+**Identification.** Byte 0 is `0x00`, frozen forever: the old "last position index" field, never used. Byte 1 is `BATT(7) | LB(1)`, also frozen. The top two bits of byte 2 are a version, `VER`:
+
+| `VER` (byte 2, bits 7-6) | Bit 5 of byte 2 (`EXT`) | Frame |
+|---|---|---|
+| `00` | `0` | [F.6a Legacy Doppler](#f6a-legacy-doppler) (byte 2 is `0x00`) |
+| `01` | `0` | [F.6b DX1 Doppler](#f6b-dx1-doppler-turtle-extension) |
+| `01` | `1` | [F.6c DX1 dive frame](#f6c-dx1-dive-frame) (24 B) |
+| `10`, `11` | | reserved, reject |
+
+A decoder that only knows the legacy frame reads the battery of every member of the family correctly, since bytes 0 and 1 never change.
+
+### F.6a Legacy Doppler
+
+**24 bits.** On air: 3 B on VLDA4, 4 B on LDA2, 16 B on LDK (zero padding, see [F.1](#f1-message-type-ids-3-bit-header)).
 
 | Bit Offset | Width | Field | Encoding |
 |---|---|---|---|
-| 0 | 8 | Last position index | Usually 0 |
+| 0 | 8 | Marker | `0x00` |
 | 8 | 7 | Battery voltage | `(voltage_mV - 2700) / 20` |
 | 15 | 1 | Low battery | 1 = low battery |
-| 16 | 8 | *(reserved)* | Zero-padded |
+| 16 | 8 | *(reserved)* | `0x00` |
 
-CRC8 is added by the SMD/KIM2 module on the air (VLDA4 framing) and stripped before the user payload reaches the decoder — the firmware payload itself has no CRC field.
+Example: `006400` = 3700 mV, battery not low. `000B00` = 2800 mV, low battery. CRC8 and FEC are added by the SMD/KIM2 module on air and stripped before the payload reaches the decoder: the payload itself has no CRC field.
+
+Sent instead of the DX1 Doppler on every build without `DIVE_INFO_MESSAGE`, and on a `DIVE_INFO_MESSAGE` build when `SWS_SENSOR_ENABLE_TX_MODE` (`UNP26`) is 0 or `UNDERWATER_EN` (`UNP01`) is 0. It is bit-exact with every firmware before v4.2.1.
+
+### F.6b DX1 Doppler (turtle extension)
+
+**Firmware v4.2.1 and later, build option `DIVE_INFO_MESSAGE=ON`, `UNP26` = 1 or 2, `UNP01` = 1.** The Doppler carries a summary of the turtle's diving and of the saltwater-switch (SWS) health. It replaces the legacy Doppler in every regime (all modes, low battery included). Reference: [`argos_packet_builder.cpp`](../../core/services/argos_packet_builder.cpp) `build_doppler_packet`, vectors in [`tests/src/dx1_doppler_test.cpp`](../../tests/src/dx1_doppler_test.cpp) (the wire contract).
+
+One 16-byte image is built and **each modulation sends a prefix of it**, so a modulation change never cuts a field in half:
+
+| Modulation | Bytes on air | What it carries |
+|---|---|---|
+| VLDA4 | 3 (bits 0-23) | battery, LB, DRY, DEND. No CRC |
+| LDA2 | 4 (bits 0-31) | the same + head CRC8 |
+| LDK | 16 (bits 0-127) | the same + head CRC8 + the behaviour and health block |
+
+On an LDA2 master (the turtle templates) the DX1 Doppler is therefore **4 bytes**, and the detailed behaviour goes in the [dive frame](#f6c-dx1-dive-frame).
+
+**Head (every view):**
+
+| Bit Offset | Width | Field | Decode |
+|---|---|---|---|
+| 0 | 8 | Marker | `0x00` |
+| 8 | 7 | `BATT` | mV = 2700 + 20 × code |
+| 15 | 1 | `LB` | 1 = low battery |
+| 16 | 2 | `VER` | `01` |
+| 18 | 1 | `EXT` | `0` = Doppler |
+| 19 | 3 | `DRY` | time spent dry over the last 24 h, class: see [codes](#dx1-codes) |
+| 22 | 2 | `DEND` | how the dive that just ended finished: see [codes](#dx1-codes) |
+| 24 | 8 | `CRC8` | CRC8 of bytes 0-2 ([F.2](#f2-error-correction--crc)). LDA2 and LDK views only |
+
+**Behaviour and health block (LDK view only):**
+
+| Bit Offset | Width | Field | Decode |
+|---|---|---|---|
+| 32 | 2 | `LATCH` | 1 = fields below latched at the last dive start. 2 = no dive since the tracker reset (boot, or entry into operational mode): only `BLIND`, `PARTIAL`, `SURF_SEQ` are meaningful |
+| 34 | 1 | `BLIND` | 1 = the 24 h window overlaps a period where the SWS was not listening (cooldown, SWS test mode): counts are low |
+| 35 | 1 | `PARTIAL` | 1 = less than 24 h since the tracker reset: `N_SURF` and `D_MAX` are unknown |
+| 36 | 9 | `SURF_SEQ` | number of the last completed surfacing, 1..511 then back to 1. 0 = none yet |
+| 45 | 3 | `RST` | warm resets since the last power-on, saturating at 7 |
+| 48 | 7 | `PCT_DRY` | 0 = unknown (less than 12 h observed), else % of time dry over 24 h = code − 1 |
+| 55 | 7 | `N_SURF` | surfacings in the 24 h window: E4M3 of (n + 1). 0 = unknown |
+| 62 | 7 | `S_LAST` | duration of the last completed surfacing, E4M3 seconds. 0 = unknown |
+| 69 | 7 | `D_PREV` | duration of the dive before it, E4M3 seconds. 0 = unknown |
+| 76 | 7 | `D_MAX` | longest dive in the 24 h window, E4M3 seconds. 0 = unknown |
+| 83 | 6 | `DELAY` | SWS sample delay, E3M3 of 50 µs units. 0 = unknown |
+| 89 | 6 | `CONTRAST` | SWS water/air contrast × 10, E3M3. 0 = unknown or not calibrated |
+| 95 | 4 | `DTO` | SWS dive timeouts, Q4 |
+| 99 | 4 | `FSC` | SWS forced surfacings, Q4 |
+| 103 | 4 | `SRC` | SWS stuck-detector recoveries, Q4 |
+| 107 | 3 | `SURF_METHOD` | how the last surfacing was detected: 0 unknown, 1-5 detector level L1-L5, 6 forced / ADC fallback / other |
+| 110 | 1 | `DFLOOR` | 1 = the adaptive SWS delay sits at its floor |
+| 111 | 1 | `ADCF` | 1 = SWS ADC fault active |
+| 112 | 16 | *(reserved)* | `0x0000` |
+
+`DTO`, `FSC` and `SRC` are the SWS diagnostic counters, cumulative since power-on or a DTE clear.
+
+**Timing: the Doppler describes the previous cycle.** `LATCH` to `D_MAX` are frozen when the animal dives, so during surfacing *k* they describe surfacing *k − 1* (`S_LAST`, `SURF_SEQ`) and the dive before it (`D_PREV`). The dive that has just ended is in the dive frame (`D_LAST`). Only `BATT`, `LB` and `DEND` are refreshed at the surface. All Doppler frames of one surfacing carry the same Argos message counter ([F.17](#mc-message-counter)).
+
+<a id="dx1-codes"></a>
+**DX1 codes** (shared by the Doppler and the dive frame):
+
+- **E4M3** (7 bits) and **E3M3** (6 bits): quasi-logarithmic, value = `m` if `e = 0`, else `(8 + m) << (e − 1)`, with `e = code >> 3`, `m = code & 7`. The value is a **floor**: the true value lies between it and the next code. E4M3 saturates at code 127 = 245 760 s (68 h), E3M3 at code 63 = 960. Examples (E4M3): 31 = 60 s, 35 = 88 s, 65 = 1152 s, 77 = 3328 s, 98 = 20 480 s.
+- **Q4** (4 bits, counters): 0-7 exact, then 8 = 8-15, 9 = 16-31, 10 = 32-63, 11 = 64-127, 12 = 128-255, 13 = 256-1023, 14 = 1024-4095, 15 = 4096 or more.
+- **`DRY`** (3 bits): 0 unknown (less than 12 h observed), 1 below 2 %, 2 = 2-4 %, 3 = 4-8 %, 4 = 8-16 %, 5 = 16-32 %, 6 = 32-64 %, 7 = 64 % or more.
+- **`DEND`** (2 bits): 0 unknown, 1 surfacing detected normally, 2 the SWS dive timeout fired at least once during the dive, 3 forced surfacing or ADC fault.
+- **24 h window**: the four completed 6-hour blocks before the current one, counted from the tracker reset (not aligned on UTC).
+
+Examples (from the test vectors): `00644D45` (LDA2) = 3700 mV, DRY 3 (4-8 %), DEND 1, CRC good. `00644D4541D8107D1C19A95200080000` (LDK) = the same head, `SURF_SEQ` 59, `PCT_DRY` 7 %, `N_SURF` 59, `S_LAST` ≥ 88 s, `D_PREV` ≥ 1152 s, `D_MAX` ≥ 3328 s, `DELAY` 1000 µs, contrast ≥ 14.4, detected at level L2.
+
+### F.6c DX1 dive frame
+
+**24 bytes, LDA2 only. Same build and parameters as the DX1 Doppler, plus `ARP01 = SURFACING_BURST`, `ARP54 = 0` and an LDA2 master.** Never the first TX of a surfacing, at most one per surfacing and one every 2 h. It takes a ping #2+ or a presence heartbeat that has no CloudLocate or degraded PVT to send. It goes after a cached position, except when no dive frame went on air for 6 h (or none since boot): then it goes before. A surfacing with no known dive and no known 2 h bin sends none. Reference: `build_dive_frame` and `ArgosTxService::dive_frame_due()`.
+
+| Bit Offset | Width | Field | Decode |
+|---|---|---|---|
+| 0 | 24 | Head | as the DX1 Doppler, with `EXT` = `1` |
+| 24 | 8 | `CRC8` | CRC8 of bytes 0-2 |
+| 32 | 9 | `SURF_SEQ` | number of the surfacing **in progress** (the Doppler of the same surfacing says one less, unless the surfacing was forced) |
+| 41 | 7 | `D_LAST` | the dive that just ended, E4M3 seconds |
+| 48 | 28 | `D_H1`..`D_H4` | the four dives before it, newest first, E4M3 seconds each (7 bits) |
+| 76 | 7 | `S_LAST` | as in the Doppler |
+| 83 | 7 | `PCT_DRY` | as in the Doppler |
+| 90 | 7 | `N_SURF` | as in the Doppler (24 h window) |
+| 97 | 7 | `D_MAX` | as in the Doppler (24 h window) |
+| 104 | 7 | `TEMP` | °C = (code − 21) / 2, −10 to +53 °C, 0 = unknown. nRF52840 die temperature at the last underwater SWS sample of dive `D_LAST`: a proxy for the water, inside the housing |
+| 111 | 72 | `BIN[0]`..`BIN[11]` | % of time dry in 2 h UTC bins, 6 bits each, `BIN[0]` = the last completed bin. 0 = unknown (bin observed less than 1 h, or no trusted clock), else % dry = 2 × (code − 1) |
+| 183 | 1 | `PHASE` | parity of the 2 h UTC bin index at TX time |
+| 184 | 8 | `CRC8` | CRC8 of bytes 0-22 |
+
+E4M3 and the other codes: see [DX1 codes](#dx1-codes). A dive duration of 0 means unknown (the first dives after a boot, a dive cut by a blind period).
+
+**Dating the bins.** Bins are aligned on even UTC hours (00:00, 02:00, ...). With the reception time `t_rx` (UTC seconds): `cur = floor(t_rx / 7200)`, and if `cur mod 2 ≠ PHASE` the frame left in the previous bin and was received just after the edge, so `cur = cur − 1`. `BIN[k]` then covers UTC `[(cur − 1 − k) × 7200, (cur − k) × 7200)`. The bins are only filled when the beacon clock was set by GNSS or by the operator (`$RTCW`): a restored or virtual clock sends every bin as unknown.
+
+Example: `00646DA51DC385063004620FCD9A203980D040D60E610103` = 3700 mV, DRY 3, DEND 1, `SURF_SEQ` 59, dives ≥ 1408, 1280, 1152, 1792 s and one unknown, `TEMP` 28.0 °C, bins 6, 0, 100, unknown, 50, 2, 0, 84, 0, 100, 2, unknown %, `PHASE` 1.
 
 ## F.7 Fastloc Packet (Degraded GNSS)
 
@@ -1568,7 +1691,7 @@ The same reasoning does **not** apply to MEASC12, whose seconds-of-day field car
 
 > ⚠️ **The "Cloud Resolution" block below is UNVERIFIED** and is known to be wrong in at least two respects: it tells the caller to send the raw reception time as `DateTime`, which contradicts the dating rule above (the age must be subtracted), and its endpoint, field names and authentication have never been checked against u-blox's published CloudLocate API. Do not implement a ground-side resolver from it without confirming the current API contract with u-blox first.
 
-The MEASC12 variant (LDK, 128 bits) does **not** carry a firmware CRC — the SMD/KIM2 module adds its own.
+The MEASC12 variant (128 bits) does **not** carry a firmware CRC. On LDK the SMD/KIM2 module adds its own. On an LDA2 master (adaptive off) it goes out as a 16-byte LDA2 frame with no CRC at all, so a corrupted MEASC12 cannot be detected there: on an LDA2 master, prefer MEAS20.
 
 ### Cloud Resolution
 
@@ -1660,7 +1783,7 @@ When sensor data is not available in the packet, a `DEBUG_WARN` is emitted at bo
 
 **Total: 24 bits.** Fills VLDA4 exactly.
 
-**vs Standard Doppler (Type 3)**: Standard sends battery voltage (7b) + low battery flag (1b) + 8 bits unused. RSPB Doppler replaces this with SOC% + activity + mortality — complete bird status in 3 bytes.
+**vs the [legacy Doppler](#f6a-legacy-doppler)** (byte 0 = `0x00`): it sends battery voltage (7b) + low battery flag (1b) + 8 bits unused. RSPB Doppler replaces this with SOC% + activity + mortality: complete bird status in 3 bytes. The DX1 extension is compiled out on RSPB.
 
 **Mortality without GPS**: In LB mode, the mortality algorithm runs with activity + temperature only (no GPS stationarity). Confidence can reach ~70% max without GPS. See [14 — RSPB Mortality Tracker](14-‐-RSPB-Mortality-Tracker.md).
 
@@ -1724,7 +1847,7 @@ else:
 ## F.16 Woodbuoy Sensor Packet (CLS)
 
 **128 bits / 16 bytes, no CRC, no sensor mask.** Built instead of the
-[generic sensor packet](#f5--sensor-packet-gnss--sensors) on `WOODBUOY_SENSOR_MSG` builds
+[generic sensor packet](#f5-sensor-packet-gnss--sensors) on `WOODBUOY_SENSOR_MSG` builds
 (`scripts/build_woodbuoy.sh`, CLS's KIM2 buoy: buzzer, alkaline cells, sea temperature,
 barometer, no saltwater switch). Merged from CLS's `dev/cls_102026` on 2026-10-28.
 
@@ -1747,13 +1870,344 @@ barometer, no saltwater switch). Merged from CLS's `dev/cls_102026` on 2026-10-2
 **⚠️ Header collisions.** The eight 3-bit headers were all taken already:
 - `0b001` in 16 B is told apart from the generic sensor packet (`0b001`, 24 B) by its size.
 - `0b101` in 16 B has the **same header and the same size as the
-  [RSPB Short packet](#f10--rspb-short-packet-bird-tracker-compact)**. Nothing in the frame
+  [RSPB Short packet](#f10-rspb-short-packet-bird-tracker-compact)**. Nothing in the frame
   tells them apart: the decoder has to know which product the beacon is.
 
 **Modulation.** The frame is built for LDK. With adaptive modulation off (`ARP54=0`) and a
 master RCONF (`IDP14`) of another modulation, the same 16 bytes go out on the master's
 modulation (LDA2 rounds 128 bits to 16 B). Before the merge such a TX was dropped every
 time. To receive it as an LDK frame, give a woodbuoy an LDK master, or adaptive modulation.
+
+## F.17 Operator decoding guide: turtle profile
+
+For whoever sets up the decoding of the Argos data of LinkIt V4 turtle tags. Everything below is checked against firmware v4.2.1: the decoder at the end reproduces the test vectors of the firmware and frames produced by the real `ArgosPacketBuilder`.
+
+**Profile covered** (templates `turtle_argos_surface.cfg` and `turtle_cloudlocate.cfg`):
+
+| Setting | Value |
+|---|---|
+| Firmware | v4.2.1 or later, built with `DIVE_INFO_MESSAGE=ON` |
+| `ARP01` ARGOS_MODE | 5 = SURFACING_BURST |
+| `ARP54` adaptive modulation | 0, master RCONF (`IDP14`) in **LDA2** |
+| `ARP16` depth pile | 1 (one fix per GNSS frame) |
+| `ARP43` burst length | 6 messages |
+| `GNP45` / `GNP46` | 2 = CloudLocate / 1 = MEAS20 |
+| `GNP51` CloudLocate always | 1 (a raw snapshot at every surfacing) |
+| `UNP01` / `UNP26` | 1 / 1 (DX1 on) |
+| `LB_ARGOS_MODE` | SURFACING_BURST |
+
+### What the tag sends at each surfacing
+
+| Moment | Frame | Bytes on air (LDA2 master) |
+|---|---|---|
+| Ping #1, as soon as the surface is detected | [DX1 Doppler](#f6b-dx1-doppler-turtle-extension), built underwater and sent with no wait | 4 |
+| Pings #2 to #6. Ping #n leaves `ARP40` + (n − 2) × `ARP41` s after the previous one, at most `ARP42` s | The first of these that applies: | |
+| | 1. [CloudLocate MEAS20](#f8-cloudlocate-packet-raw-gnss-measurements), while the snapshot is less than 1023 s old | 24 |
+| | 2. [Fastloc](#f7-fastloc-packet-degraded-gnss) (degraded PVT). Dormant here: the turtle templates turn the hAcc/hDOP filters off, so no degraded fix is ever stored | 24 |
+| | 3. [DX1 dive frame](#f6c-dx1-dive-frame), if none went on air for 6 h | 24 |
+| | 4. Cached position: [GNSS Short](#f3-short-packet-gnss-single-fix) of the last fix, if less than 6 h old | 12 |
+| | 5. [DX1 dive frame](#f6c-dx1-dive-frame), if due (one per surfacing, one per 2 h) | 24 |
+| | 6. [DX1 Doppler](#f6b-dx1-doppler-turtle-extension) | 4 |
+| A valid GNSS fix lands | [GNSS Short](#f3-short-packet-gnss-single-fix), the first immediately, then at the `ARP05` period | 12 |
+| Burst over (6 pings with no fix) until the next dive | Presence heartbeat at the `ARP05` period, same choice as pings #2 to #6 | 4, 12 or 24 |
+
+A dive ends the burst at once. **No GNSS Long** in this profile (`ARP16` = 1), **no Sensor frame** unless a sensor TX mode is turned on (then see [F.5](#f5-sensor-packet-gnss--sensors)), and **no RSPB or woodbuoy frame** ever.
+
+### Identification tree
+
+Apply in this order to the payload as delivered (hex):
+
+1. Shorter than 3 bytes: reject.
+2. **Byte 0 = `0x00`**: Doppler family. Look at byte 2 (`VER` = bits 7-6, `EXT` = bit 5):
+   - `VER` = `00`: [legacy Doppler](#f6a-legacy-doppler) (4 B on LDA2, the last byte is 0).
+   - `VER` = `01`, `EXT` = `0`: [DX1 Doppler](#f6b-dx1-doppler-turtle-extension): 3 B (VLDA4), 4 B (LDA2) or 16 B (LDK). Check byte 3 = CRC8 of bytes 0-2 when present.
+   - `VER` = `01`, `EXT` = `1`: [DX1 dive frame](#f6c-dx1-dive-frame), 24 B. Check byte 3 and byte 23.
+   - `VER` = `10` or `11`: reject.
+3. Otherwise read the 3-bit header `byte0 >> 5`:
+   - `000`: 24 B = [GNSS Long](#f4-long-packet-gnss-multi-fix) (check byte 23), 12 or 16 B = [GNSS Short](#f3-short-packet-gnss-single-fix).
+   - `010` and 24 B: [Fastloc](#f7-fastloc-packet-degraded-gnss) (check byte 23).
+   - `111`: CloudLocate, format = `(byte0 >> 3) & 3`: `01` = MEAS20, 24 B (check byte 23); `00` = MEASC12, 16 B.
+   - `001`: Sensor frame, not part of this profile.
+   - `100`, `101`, `110`: RSPB or woodbuoy formats, never sent by a turtle tag: reject.
+
+### Integrity
+
+- 24-byte frames: byte 23 = CRC8 of bytes 0-22 ([F.2](#f2-error-correction--crc)). Discard on mismatch.
+- DX1 Doppler (4 and 16 B) and dive frame: byte 3 = CRC8 of bytes 0-2. Discard on mismatch.
+- GNSS Short on LDA2 (12 B) has **no CRC**: sanity-check the fields (day 1-31, hour 0-23, minute 0-59, latitude within ±90°, longitude within ±180°).
+
+### Dating each frame
+
+| Frame | Time it carries | How to get the full date |
+|---|---|---|
+| GNSS Short, Long, Fastloc | day, hour, minute (UTC) of the GNSS session | month and year of the reception; take the previous month when the day is later than the reception day |
+| CloudLocate MEAS20 | age of the snapshot at TX (s), if the time flag is 1 | capture = reception time − age. Flag 0: undated, follow the [dating rule](#dating-rule-changed-2026-10--read-before-resolving-any-frame) |
+| DX1 Doppler | none | reception time. Its behaviour fields describe the previous dive cycle (see [F.6b](#f6b-dx1-doppler-turtle-extension)) |
+| DX1 dive frame | `PHASE` (parity of the 2 h bin) | reception time + `PHASE` place the 12 bins in UTC ([F.6c](#f6c-dx1-dive-frame)) |
+
+<a id="mc-message-counter"></a>
+### Message counter (MC)
+
+The firmware sets the 9-bit Argos message counter itself before every TX (the module cannot keep it across its power cuts). Rule:
+
+- every Doppler frame (legacy or DX1) of **one surfacing** carries the same MC;
+- a frame carrying new information (GNSS position, CloudLocate, dive frame) takes a new MC;
+- an identical repeat of such a frame keeps the MC it was first sent with;
+- a new surfacing starts afresh.
+
+Consequence: two Doppler frames with the same MC belong to the same surfacing, but their payloads may differ slightly (the battery of ping #1 is read underwater). Deduplicate on (beacon ID, MC, payload), never on the MC alone.
+
+### Variants of the same profile
+
+| Change | Effect on the frames |
+|---|---|
+| LDK master | DX1 Doppler in 16 B with the behaviour block; GNSS Short in 16 B; **no MEAS20 and no dive frame** (they do not fit): the slot goes to a cached position or a Doppler |
+| `ARP54` = 1 (adaptive) | Doppler on VLDA4, 3 B head only; MEAS20 on LDA2; GNSS Short on LDK (16 B); **no dive frame** |
+| Low battery, `LB_ARGOS_MODE` = SURFACING_BURST | same frames, `LB` bit = 1 |
+| Low battery, `LB_ARGOS_MODE` = DOPPLER | no dive frame from the switch on; from the next dive on, DX1 Doppler only, plus a GNSS Short when a fix less than 60 s old is held (no CloudLocate, no cached position) |
+| Build without `DIVE_INFO_MESSAGE`, or `UNP26` = 0, or `UNP01` = 0 | legacy Doppler (`00 xx 00 00` on LDA2) in place of the DX1 Doppler, no dive frame |
+
+### Test vectors
+
+| Payload (hex) | Decoded |
+|---|---|
+| `00640000` | Legacy Doppler, 3700 mV, battery not low |
+| `00644D45` | DX1 Doppler (LDA2), 3700 mV, DRY 3 (4-8 % dry), DEND 1 (normal), CRC good |
+| `00644D4541D8107D1C19A95200080000` | DX1 Doppler (LDK): same head, `SURF_SEQ` 59, 7 % dry, 59 surfacings / 24 h, `S_LAST` ≥ 88 s, `D_PREV` ≥ 1152 s, `D_MAX` ≥ 3328 s, SWS delay 1000 µs, contrast ≥ 14.4, level L2 |
+| `00646DA51DC385063004620FCD9A203980D040D60E610103` | DX1 dive frame: `SURF_SEQ` 59, dives ≥ 1408 / 1280 / 1152 / 1792 s / unknown, 28.0 °C, bins 6, 0, 100, ?, 50, 2, 0, 84, 0, 100, 2, ? % dry, `PHASE` 1 |
+| `1D74B3392321D91C11580590` | GNSS Short: day 29 14:37 UTC, −21.1235°, 55.4567°, 4 km/h, 122.1°, 40 m, 3700 mV |
+| `ED050D151D252D353D454D555D656D757D858D959B245FC0` | CloudLocate MEAS20: blob `A0A1…B3`, captured 95 s before TX, 3700 mV, CRC good |
+| `5D74B3392321D91C12B00B2720018002E2E220F80000001C` | Fastloc: same position, 3D, 9 SV, hAcc 12 m, vAcc 23 m, pDOP 2.3, hDOP 1.7, GNSS on 31 s |
+
+### Reference decoder (Python)
+
+`decode(hex_payload)` returns a dict whose `type` names the frame. Values that are unknown on the beacon come back as `None`; durations are the floor of their code. The CloudLocate blob is returned as hex for the resolution service.
+
+```python
+"""LinkIt V4 Argos payload decoder (turtle profile: SURFACING_BURST + CloudLocate + DX1).
+
+decode(hex_payload) takes the user payload exactly as the Argos processing centre
+delivers it (hex string, any length 3..24 bytes) and returns a dict with 'type'.
+"""
+
+# ------------------------------------------------------------------ helpers
+
+
+def crc8(data: bytes) -> int:
+    """Argos CRC8 of the firmware (poly 0x07 written 0x1070 << 3, init 0, MSB first)."""
+    crc = 0
+    for b in data:
+        crc ^= b << 8
+        for _ in range(8):
+            if crc & 0x8000:
+                crc ^= 0x8380
+            crc = (crc << 1) & 0xFFFF
+    return crc >> 8
+
+
+class Bits:
+    def __init__(self, data: bytes):
+        self.v = int.from_bytes(data, "big")
+        self.n = len(data) * 8
+
+    def get(self, pos: int, width: int) -> int:
+        return (self.v >> (self.n - pos - width)) & ((1 << width) - 1)
+
+
+def em_decode(code: int, m_bits: int) -> int:
+    """Quasi-log code (E4M3 / E3M3) back to the FLOOR of the encoded value."""
+    base = 1 << m_bits
+    e, m = code >> m_bits, code & (base - 1)
+    return m if e == 0 else (base + m) << (e - 1)
+
+
+def em_seconds(code: int):
+    """E4M3 duration: None if unknown (code 0), else the lower bound in seconds."""
+    return None if code == 0 else em_decode(code, 3)
+
+
+Q4_FLOOR = [0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 32, 64, 128, 256, 1024, 4096]
+
+
+def batt_mv(code: int) -> int:
+    return 2700 + 20 * code
+
+
+def lat(raw: int):
+    if raw == 0x1FFFFF:
+        return None
+    return -((raw & 0xFFFFF) / 10000.0) if raw & (1 << 20) else raw / 10000.0
+
+
+def lon(raw: int):
+    if raw == 0x3FFFFF:
+        return None
+    return -((raw & 0x1FFFFF) / 10000.0) if raw & (1 << 21) else raw / 10000.0
+
+
+# ------------------------------------------------------------------ frames
+
+
+def decode_doppler_family(p: bytes) -> dict:
+    b = Bits(p)
+    out = {"battery_mv": batt_mv(b.get(8, 7)), "low_battery": b.get(15, 1)}
+    ver = b.get(16, 2) if len(p) >= 3 else 0
+    if ver == 0:
+        out["type"] = "DOPPLER_LEGACY"
+        return out
+    if ver != 1:
+        return {"type": "UNKNOWN", "reason": f"Doppler marker with VER={ver}"}
+    ext = b.get(18, 1)
+    out["dry_class"] = b.get(19, 3)
+    out["dive_end"] = b.get(22, 2)
+    if len(p) >= 4:
+        out["head_crc_ok"] = crc8(p[:3]) == p[3]
+    if ext == 1:
+        return decode_dive_frame(p, b, out)
+    out["type"] = {3: "DX1_DOPPLER_VLDA4", 4: "DX1_DOPPLER_LDA2", 16: "DX1_DOPPLER_LDK"}.get(len(p), "DX1_DOPPLER")
+    if len(p) < 16:
+        return out
+    pct = b.get(48, 7)
+    n = b.get(55, 7)
+    out.update(
+        latch=b.get(32, 2),
+        blind=b.get(34, 1),
+        partial=b.get(35, 1),
+        surf_seq=b.get(36, 9),
+        rst=b.get(45, 3),
+        pct_dry=None if pct == 0 else pct - 1,
+        n_surf_24h=None if n == 0 else em_decode(n, 3) - 1,
+        s_last_s=em_seconds(b.get(62, 7)),
+        d_prev_s=em_seconds(b.get(69, 7)),
+        d_max_24h_s=em_seconds(b.get(76, 7)),
+        sws_delay_us=None if b.get(83, 6) == 0 else em_decode(b.get(83, 6), 3) * 50,
+        sws_contrast=None if b.get(89, 6) == 0 else em_decode(b.get(89, 6), 3) / 10.0,
+        dive_timeouts_min=Q4_FLOOR[b.get(95, 4)],
+        forced_surfaces_min=Q4_FLOOR[b.get(99, 4)],
+        stuck_recoveries_min=Q4_FLOOR[b.get(103, 4)],
+        surf_method=b.get(107, 3),
+        delay_at_floor=b.get(110, 1),
+        adc_fault=b.get(111, 1),
+        reserved=b.get(112, 16),
+    )
+    return out
+
+
+def decode_dive_frame(p: bytes, b: Bits, out: dict) -> dict:
+    out["type"] = "DX1_DIVE_FRAME"
+    if len(p) != 24:
+        out["error"] = "dive frame must be 24 bytes"
+        return out
+    out["frame_crc_ok"] = crc8(p[:23]) == p[23]
+    pct = b.get(83, 7)
+    n = b.get(90, 7)
+    temp = b.get(104, 7)
+    out.update(
+        surf_seq=b.get(32, 9),
+        dives_s=[em_seconds(b.get(41 + 7 * k, 7)) for k in range(5)],  # D_LAST, D_H1..D_H4
+        s_last_s=em_seconds(b.get(76, 7)),
+        pct_dry=None if pct == 0 else pct - 1,
+        n_surf_24h=None if n == 0 else em_decode(n, 3) - 1,
+        d_max_24h_s=em_seconds(b.get(97, 7)),
+        die_temp_c=None if temp == 0 else (temp - 21) / 2.0,
+        bins_dry_pct=[None if c == 0 else (c - 1) * 2 for c in (b.get(111 + 6 * k, 6) for k in range(12))],
+        phase=b.get(183, 1),
+    )
+    return out
+
+
+def bin_start_utc(rx_utc_s: int, phase: int, k: int) -> int:
+    """UTC start (s) of dive-frame bin k (0 = newest). Bins are aligned on 2 h UTC."""
+    cur = rx_utc_s // 7200
+    if (cur & 1) != phase:
+        cur -= 1  # sent in the previous bin, received just after its edge
+    return (cur - 1 - k) * 7200
+
+
+def decode_gnss(p: bytes) -> dict:
+    b = Bits(p)
+    out = {"day": b.get(3, 5), "hour": b.get(8, 5), "minute": b.get(13, 6)}
+    if len(p) == 24:
+        out["type"] = "GNSS_LONG"
+        out["crc_ok"] = crc8(p[:23]) == p[23]
+        out["fixes"] = [{"lat": lat(b.get(19, 21)), "lon": lon(b.get(40, 22)), "speed_kmh": 2 * b.get(62, 7)}]
+        out.update(out_of_zone=b.get(69, 1), battery_mv=batt_mv(b.get(70, 7)), low_battery=b.get(77, 1))
+        out["delta_time_loc"] = b.get(78, 4)
+        for pos in (82, 125):
+            la, lo = lat(b.get(pos, 21)), lon(b.get(pos + 21, 22))
+            out["fixes"].append(None if la is None and lo is None else {"lat": la, "lon": lo})
+        return out
+    out["type"] = "GNSS_SHORT"
+    la, lo = lat(b.get(19, 21)), lon(b.get(40, 22))
+    head, alt = b.get(70, 8), b.get(78, 8)
+    out.update(
+        lat=la,
+        lon=lo,
+        speed_kmh=None if la is None else 2 * b.get(62, 7),
+        out_of_zone=b.get(69, 1),
+        heading_deg=None if la is None else head * 1.42,
+        altitude_m=None if alt == 255 else alt * 40,
+        battery_mv=batt_mv(b.get(86, 7)),
+        low_battery=b.get(93, 1),
+    )
+    return out
+
+
+def decode_fastloc(p: bytes) -> dict:
+    b = Bits(p)
+    alt = b.get(77, 8)
+    return {
+        "type": "FASTLOC_DEGRADED_PVT",
+        "crc_ok": crc8(p[:23]) == p[23],
+        "day": b.get(3, 5), "hour": b.get(8, 5), "minute": b.get(13, 6),
+        "lat": lat(b.get(19, 21)), "lon": lon(b.get(40, 22)),
+        "speed_kmh": 2 * b.get(62, 7), "heading_deg": b.get(69, 8) * 1.42,
+        "altitude_m": None if alt == 255 else alt * 40,
+        "battery_mv": batt_mv(b.get(85, 7)), "low_battery": b.get(92, 1),
+        "fix_type": b.get(93, 2), "num_sv": b.get(95, 4),
+        "hacc_m": b.get(99, 16), "vacc_m": b.get(115, 16),
+        "pdop": b.get(131, 8) / 10.0, "hdop": b.get(139, 8) / 10.0,
+        "gnss_on_s": b.get(147, 10),
+    }
+
+
+def decode_cloudlocate(p: bytes) -> dict:
+    b = Bits(p)
+    fmt = b.get(3, 2)
+    if fmt == 1:  # MEAS20, LDA2 24 B
+        out = {"type": "CLOUDLOCATE_MEAS20", "crc_ok": len(p) == 24 and crc8(p[:23]) == p[23]}
+        out["blob_hex"] = b.get(5, 160).to_bytes(20, "big").hex().upper()
+        out.update(battery_mv=batt_mv(b.get(165, 7)), low_battery=b.get(172, 1))
+        out["capture_age_s"] = b.get(174, 10) if b.get(173, 1) else None
+        return out
+    if fmt == 0:  # MEASC12, LDK 16 B
+        out = {"type": "CLOUDLOCATE_MEASC12"}
+        out["blob_hex"] = b.get(5, 96).to_bytes(12, "big").hex().upper()
+        out.update(battery_mv=batt_mv(b.get(101, 7)), low_battery=b.get(108, 1))
+        out["capture_sod_s"] = b.get(110, 17) if b.get(109, 1) else None
+        return out
+    return {"type": "UNKNOWN", "reason": f"CloudLocate format {fmt}"}
+
+
+def decode(hex_payload: str) -> dict:
+    p = bytes.fromhex(hex_payload.strip())
+    if len(p) < 3:
+        return {"type": "UNKNOWN", "reason": "shorter than 3 bytes"}
+    if p[0] == 0x00:
+        return decode_doppler_family(p)
+    header = p[0] >> 5
+    if header == 0b000:
+        return decode_gnss(p)
+    if header == 0b010 and len(p) == 24:
+        return decode_fastloc(p)
+    if header == 0b111:
+        return decode_cloudlocate(p)
+    if header == 0b001:
+        return {"type": "SENSOR", "reason": "GNSS + sensors frame, see page 11 F.5"}
+    return {"type": "UNKNOWN", "reason": f"header {header:03b} (RSPB-only or not this profile)"}
+```
+
+---
 
 # Part G — Depth pile aggregation
 

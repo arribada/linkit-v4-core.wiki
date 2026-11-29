@@ -884,7 +884,7 @@ supply switch `BARO_PWR_EN` is P0.06, which is the SMD's SPI MOSI there (CMake r
 both). A Vaisala PTB110 (0–2.5 V for 800–1060 hPa) read through an ADS1115 on the
 on-board I²C bus (0x48, AIN2). Its supply is switched on for a reading, with a 2 s
 warm-up, and off after it. Built by `scripts/build_woodbuoy.sh`; on the air, see
-[page 11 §F.16](11-‐-Satellite-Communication.md#f16--woodbuoy-sensor-packet-cls).
+[page 11 §F.16](11-‐-Satellite-Communication.md#f16-woodbuoy-sensor-packet-cls).
 
 Merged from CLS's `dev/cls_102026` on 2026-10-28, where these keys sat at slots 266–270:
 those slots belong to UNP26..DBP02 here. `config.dat` is read by key, so a woodbuoy's
