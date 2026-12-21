@@ -102,7 +102,7 @@ Durable persistence still happens via the 30-min periodic flush (`CONFIG_FLUSH_I
 
 ## PreOp reed-stuck escape
 
-`PREOP_STUCK_REED_MAX_MS=20 s`: a manufacturing magnet residue or hardware short would leave `m_confirmation_pending != NONE` forever, with no RELEASE event arriving to start the 2-s confirmation timeout. The previous code returned without rescheduling, wedging the device in PreOp forever at full active current (~5–20 mA) — the only HW fault that doesn't self-degrade to near-zero current.
+`PREOP_STUCK_REED_MAX_MS=20 s`: a manufacturing magnet residue or hardware short would leave `m_confirmation_pending != NONE` forever, with no RELEASE event arriving to start the 3-s confirmation timeout. The previous code returned without rescheduling, wedging the device in PreOp forever at full active current (~5–20 mA): the only HW fault that doesn't self-degrade to near-zero current.
 
 Now the transit task re-arms itself and, after `PREOP_STUCK_REED_MAX_MS`, forces transit to Operational regardless of the pending confirmation.
 

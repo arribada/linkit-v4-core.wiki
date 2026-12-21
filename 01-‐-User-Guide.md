@@ -28,71 +28,108 @@ Data is received through the Argos/Kineis satellite network and made available o
 
 # Power On / Off (LinkIt V4)
 
-The tracker uses a **reed switch** activated by a magnet. All actions require a **confirmation gesture**: hold, release, then re-engage the magnet within 2 seconds.
+The tracker uses a **reed switch** activated by a magnet. Switching on is a plain
+3-second hold. Every other action (enter or exit configuration, power off) asks for
+a **confirmation gesture**: hold, release, then re-engage the magnet **within
+3 seconds**.
 <img width="700" height="420" alt="image" src="https://github.com/user-attachments/assets/c7ccf2ff-038e-4747-8975-46104ee5374c" />
 
+The LEDs described in this section (magnet, gestures, boot, power-down, configuration)
+always light, whatever `LED_MODE` says. `LED_MODE` only gates the operational
+events (GNSS, Argos TX, surface and dive).
 
 ## Power On (from Off state)
 
-1. Place the magnet on the reed switch area
-2. Hold for **3 seconds** — LED blinks **blue rapidly**
-3. Release the magnet
-4. Re-engage the magnet **within 2 seconds** to confirm
-5. The tracker boots (white flashing LED), then enters operational mode
+1. Place the magnet on the reed switch area: the LED turns **solid white**
+2. Hold for **3 seconds**: the tracker boots and the LED **flashes white quickly**
+3. **Take the magnet away**
+4. The LED **flashes green** for 5 s (battery OK; **flashing yellow** if the battery
+   is low), then goes off: the tracker is in operational mode
+
+There is no confirmation gesture at power-on. If you take the magnet away before the
+3 seconds, the LED goes off and the count is lost; put the magnet back to start a new
+3-second hold. Without a completed hold within 30 s, the tracker goes back to sleep.
+
+> **Do not keep the magnet on after the white flashing starts.** About 3 s after
+> boot the hold counts as a configuration gesture: the LED **flashes blue
+> quickly**, and releasing then re-engaging the magnet puts the tracker in
+> **configuration mode** instead of operational mode. If you see the blue blink,
+> take the magnet away and wait 3 s without touching it: the gesture is cancelled
+> and the tracker goes on to operational mode.
 
 ## Enter Configuration Mode (from Operational state)
 
-1. Place the magnet — LED turns white (magnet detected)
-2. Hold for **3 seconds** — LED blinks **blue rapidly** (config confirmation)
-3. Release the magnet
-4. Re-engage **within 2 seconds** to confirm
-5. LED turns blue — BLE advertising starts, you can connect
+1. Place the magnet: the LED turns **solid white** (magnet detected)
+2. Hold for **3 seconds**: the LED **flashes blue quickly** (config confirmation)
+3. Release the magnet: the blue blink continues
+4. Re-engage **within 3 seconds** to confirm
+5. The LED **flashes blue** (slow): BLE advertising has started, no phone connected
+   yet. It turns **solid blue** once a phone is connected
 
 ## Exit Configuration Mode
 
-1. Place the magnet while in configuration
-2. Hold for **3 seconds** — LED blinks **green rapidly** (exit config confirmation)
-3. Release the magnet
-4. Re-engage **within 2 seconds** to confirm
-5. Tracker returns to operational mode
+1. Place the magnet while in configuration: the LED turns **solid white**
+2. Hold for **3 seconds**: the LED **flashes green quickly** (exit config confirmation)
+3. Release the magnet: the green blink continues
+4. Re-engage **within 3 seconds** to confirm
+5. The LED **flashes green** for 5 s, then goes off: the tracker is back in
+   operational mode
 
 > **BLE is switched off on exit** (fixed 2026-08-26). Until that fix, leaving
 > configuration **while a phone was connected** left the beacon advertising
 > permanently: `stop()` requests an *asynchronous* disconnect, the disconnect event
 > landed after the state change, and the SDK advertising module restarted
-> advertising on it — with an unlimited duration, so it never stopped again. With
+> advertising on it, with an unlimited duration, so it never stopped again. With
 > no client connected the bug did not show, which is why it looked intermittent.
 > Deployed devices on older firmware keep a BLE radio advertising at a 40 ms
-> interval for the whole mission — a silent battery drain on a sealed unit, and the
+> interval for the whole mission: a silent battery drain on a sealed unit, and the
 > tracker stays discoverable and connectable in the field.
 
 ## Power Off
 
-1. Place the magnet
-2. Hold for **6 seconds** — LED blinks **red rapidly** (power off confirmation)
-3. Release the magnet
-4. Re-engage **within 2 seconds** to confirm
-5. **Take the magnet away** — the LED blinks **magenta slowly** until you do
-6. Tracker powers down
+1. Place the magnet: the LED turns **solid white**
+2. At **3 seconds** the LED **flashes blue quickly**: this is the configuration
+   prompt, **keep holding**
+3. At **6 seconds** the LED **flashes red quickly** (power-off confirmation)
+4. Release the magnet: the red blink continues
+5. Re-engage **within 3 seconds** to confirm
+6. The LED **flashes white very quickly** for 5 s (shutting down)
+7. **Take the magnet away**: while it is still there, the LED **blinks magenta
+   slowly** (one short flash per second)
+8. The LED goes off: the tracker is in storage
 
-> **Timeout:** If you don't re-engage within 2 seconds, the action is cancelled and the tracker returns to its previous state.
+> **Timeout:** if you don't re-engage within 3 seconds, the action is cancelled and
+> the tracker returns to its previous state (LED off in operational mode, slow blue
+> blink in configuration).
 
-> **Step 5 is not optional.** The confirmation in step 4 leaves the magnet on the
+> **Step 7 is not optional.** The confirmation in step 5 leaves the magnet on the
 > case, and the same magnet satisfies the 3-second power-**on** hold about 9.5 s
 > later: the tracker used to come straight back up and go into the storage box
 > running a full GNSS schedule, looking switched off. It now waits (up to 60 s,
-> slow magenta blink) for the magnet to leave before entering storage. If the reed
-> is stuck active past that timeout it falls back to the old behaviour, so a unit
-> with a failed switch is still recoverable.
+> slow magenta blink) for the magnet to leave before entering storage. If the
+> magnet is still there after 60 s (or the reed is stuck active), the tracker
+> **switches back on**: solid white, then the normal power-on sequence. A unit with
+> a failed switch therefore stays recoverable, but a magnet left on the case for
+> more than a minute after a power-off means the tracker is running again.
+
+## Magnet left on a running tracker
+
+If the magnet stays on an operational tracker, the LED goes solid white, then
+flashes blue quickly at 3 s and red quickly at 6 s, and keeps flashing red for as
+long as the magnet is there (the LED goes off by itself after about 11 minutes, the
+LED freeze safety, but the gesture is still pending). Taking the magnet away without
+re-engaging it cancels everything after 3 s: nothing has changed.
 
 ## Waking a Stored Tracker
 
-Hold the magnet for **3 seconds**. Storage is a true System OFF (~8-20 µA) woken
-by the reed switch, and every wake has to earn its boot: a brief magnetic
-transient — a stray magnet in a transport case, another tracker's magnet — wakes
-the chip, fails the 3-second hold, and is put straight back to sleep within
-milliseconds. Nothing is logged and no LED fires, so a rejected wake and an
-undisturbed tracker look identical from outside.
+Hold the magnet for **3 seconds** (see Power On above). Storage is a true System
+OFF (~8-20 µA) woken by the reed switch, and every wake has to earn its boot. A
+brief magnetic transient (a stray magnet in a transport case, another tracker's
+magnet) wakes the chip, finds no magnet a few milliseconds later and goes straight
+back to sleep: nothing is logged and no LED fires, so a rejected wake and an
+undisturbed tracker look identical from outside. A magnet that stays a little
+longer but less than 3 s lights the LED solid white, then off when it leaves; the
+tracker goes back to sleep at most 30 s later.
 
 > Plugging USB into a stored tracker does **not** bring it up: the wake is
 > unqualified like any other and it returns to System OFF. Wake it with the magnet
@@ -102,46 +139,78 @@ undisturbed tracker look identical from outside.
 
 | Parameter | Value |
 |-----------|-------|
+| Power-on hold | 3 seconds (no confirmation) |
+| Power-on retry window | 30 seconds, then back to sleep |
 | Short hold (enter/exit config) | 3 seconds |
 | Long hold (power off) | 6 seconds |
-| Confirmation window | 2 seconds |
+| Confirmation window (release then re-engage) | 3 seconds |
+| Shutdown white flashing | 5 seconds |
+| Wait for magnet removal after power-off | 60 seconds max |
+| PreOperational (green/yellow flashing) | 5 seconds |
 
 ## RSPB Tracker
 
-The RSPB board uses an external TPL5111 timer — it powers on/off automatically. If a magnet is present at boot, the tracker enters configuration mode directly.
+The RSPB board uses an external TPL5111 timer: it powers on/off automatically. If a magnet is present at boot, the tracker enters configuration mode directly.
 
 ---
 
 # LED Indicators
 
-The RGB LED provides visual feedback on the tracker state:
+The RGB LED provides visual feedback on the tracker state. "Quick" blinks have a
+50 ms period, the default blink a 500 ms period.
+
+### Magnet, gestures, power
 
 | LED Pattern | Color | Meaning |
 |-------------|-------|---------|
-| Flashing fast | White | Booting / powering down |
-| Solid | White | Magnet detected (any state) |
-| Flashing | Green | PreOperational — battery OK |
-| Flashing | Yellow | PreOperational — battery low |
-| Flash (300ms) | Yellow | Boot modulo skip — device alive but not its turn (RSPB) |
-| Flashing | Red | Error / PreOperational error |
-| Solid | Blue | Configuration mode — waiting for BLE connection |
-| Flashing | Blue | Configuration mode — BLE not connected |
+| Solid | White | Magnet detected (any state, including the 3 s power-on hold) |
+| Quick blink | Blue | 3 s hold reached: enter configuration, release then re-engage to confirm |
+| Quick blink | Green | 3 s hold reached in configuration: exit configuration, release then re-engage to confirm |
+| Quick blink | Red | 6 s hold reached: power off, release then re-engage to confirm |
+| Fast blink (125 ms) | White | Booting |
+| Very fast blink (50 ms), 5 s | White | Shutting down (power-off confirmed, battery critical, BLE inactivity timeout) |
+| Slow blink (150 ms on / 850 ms off) | Magenta | **Power-off held up, take the magnet away.** Emitted by `storage_off_check()` before entering storage, with every rail but the MCU's already cut. Cannot be confused with Argos TX: that one is solid and only occurs in Operational |
+| Blink (100 ms period) for 300 ms | Red | Boot modulo skip: device alive but not its turn, powering down (RSPB) |
+
+### Boot and configuration
+
+| LED Pattern | Color | Meaning |
+|-------------|-------|---------|
+| Blink, 5 s | Green | PreOperational, battery OK (then off: operational) |
+| Blink, 5 s | Yellow | PreOperational, battery low (then off: operational) |
+| Blink | Red | Error / PreOperational error (invalid configuration) |
+| Blink | Blue | Configuration mode, BLE advertising, no phone connected |
+| Solid | Blue | Configuration mode, phone connected |
+| Short flash (200 ms) every 10 s | Yellow | Configuration mode, GNSS backup-cell charge requested over DTE in progress |
+| Solid | Yellow | Battery critical (LinkIt: ~2 min, then shutdown unless the battery has recovered) |
+
+### Operation
+
+| LED Pattern | Color | Meaning |
+|-------------|-------|---------|
 | Flashing slow | Cyan | GPS acquisition in progress (`LEDGNSSOn`) |
-| Double-blink (~500 ms, 120 ms cadence) | Cyan | **CloudLocate raw captured** — GNP53 ended the session on first raw measurement (`LEDGNSSCloudLocateReady`) |
-| Double-blink (~500 ms, 120 ms cadence) | Green / Red | **GNSS end-of-session, rail kept on (deep-idle)** — M10Q in PMREQ-backup (~10 µA). Green = had a valid fix; Red = no fix (`LEDGNSSDeepIdle`) |
-| Fast-blink (~500 ms, 50 ms cadence ≈ 10 Hz) | Green / Red | **GNSS end-of-session, rail cut (power-off)** — full M10Q power-off, next session cold-boots. Green = had a valid fix; Red = no fix (`LEDGNSSPowerOff`) |
-| Solid (1.5 s) | Red | Legacy GNSS no-fix fallback (`LEDGNSSOffWithoutFix`, shortened from 3 s) — only fires when neither deep-idle nor power-off event was emitted |
+| Double-blink (~500 ms, 120 ms cadence) | Cyan | **CloudLocate raw captured**: GNP53 ended the session on first raw measurement (`LEDGNSSCloudLocateReady`) |
+| Double-blink (~500 ms, 120 ms cadence) | Green / Red | **GNSS end-of-session, rail kept on (deep-idle)**: M10Q in PMREQ-backup (~10 µA). Green = had a valid fix; Red = no fix (`LEDGNSSDeepIdle`) |
+| Fast-blink (~500 ms, 50 ms cadence ≈ 10 Hz) | Green / Red | **GNSS end-of-session, rail cut (power-off)**: full M10Q power-off, next session cold-boots. Green = had a valid fix; Red = no fix (`LEDGNSSPowerOff`) |
+| Solid (1.5 s) | Red | Legacy GNSS no-fix fallback (`LEDGNSSOffWithoutFix`, shortened from 3 s): only fires when neither deep-idle nor power-off event was emitted |
 | Flash (100 ms) | Green | Surface detected (underwater → surface transition) |
 | Flash (100 ms) | Blue | Dive detected (surface → underwater transition) |
 | Solid | Magenta | Argos satellite transmission in progress (also fires during `SATDP` cert/calibration regardless of `LED_MODE`) |
-| Slow-blink (150 ms on / 850 ms off) | Magenta | **Power-off held up — take the magnet away.** Emitted by `storage_off_check()` before entering storage, with every rail but the MCU's already cut. Cannot be confused with the row above: that one is solid and only occurs in Operational |
-| Solid | Yellow | Battery critical |
+| Blink (200 ms period) | Red | Argos configuration incompatible with `GNSS_EN=0` (e.g. `PASS_PREDICTION` without GNSS): no TX will be scheduled, check the configuration |
+
+### Firmware update
+
+| LED Pattern | Color | Meaning |
+|-------------|-------|---------|
 | Alternating | Blue/White | OTA firmware upload in progress (BLE transfer) |
-| Solid (1.5s) | Green | OTA upload CRC verified — resetting to apply |
+| Solid (1.5s) | Green | OTA upload CRC verified, resetting to apply |
 | Flashing | Red | OTA upload CRC failed |
 | Flashing fast (3s) | Green | Firmware update applied successfully (after reboot) |
 
-> **LED Mode:** LEDs can be configured to be always on (`ALWAYS`), active for the first 24 hours only (`HRS_24`), or off (`OFF`) via the `LED_MODE` parameter. This saves battery on long deployments.
+The SWS calibration and test commands (`SWSCAL`, `SWSTST`) drive the LED directly
+while they run; see [13 - Underwater & Behavioral Modes](13-‐-Underwater-and-Behavioral-Modes.md).
+
+> **LED Mode:** the operational LEDs (GNSS, surface/dive, Argos TX) can be configured to be always on (`ALWAYS`), active for the first 24 hours only (`HRS_24`), or off (`OFF`) via the `LED_MODE` parameter. This saves battery on long deployments. Magnet, gesture, boot, configuration, error and battery-critical LEDs are never gated.
 
 ---
 
